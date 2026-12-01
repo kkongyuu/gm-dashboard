@@ -91,8 +91,8 @@ function doGet(e) {
       const periodInfo = getCurrentPeriodInfo();
       const periodIndex = (periodParam !== null && !isNaN(periodParam)) ? periodParam : periodInfo.index;
 
-      // ใช้คีย์แคช v4 ที่รวมข้อมูลครบทั้ง 3 รอบ (1-10, 1-20, 1-31) ไว้ในก้อนเดียว
-      const cacheKey = 'gm_dash_cache_v4_p' + periodIndex;
+      // ใช้คีย์แคช v5 ที่รวมข้อมูล Problem & Risk Management 19 คอลัมน์ + KPI ครบทั้ง 3 รอบ
+      const cacheKey = 'gm_dash_cache_v5_p' + periodIndex;
       const cache = CacheService.getScriptCache();
 
       // ⚡ FAST CACHE: หากมีแคชและไม่ได้สั่งรีเฟรช ตอบกลับทันทีใน 0.1-0.2 วินาที!
@@ -154,7 +154,7 @@ function autoWarmDashboardCache() {
         data: data
       });
       if (jsonStr.length < 100000) {
-        cache.put('gm_dash_cache_v3_p' + p, jsonStr, 900);
+        cache.put('gm_dash_cache_v5_p' + p, jsonStr, 900);
       }
     } catch (e) {
       console.warn('Auto warm error period ' + p + ': ' + e.message);
@@ -186,6 +186,7 @@ function clearDashboardCaches() {
   try {
     const cache = CacheService.getScriptCache();
     for (let p = 0; p <= 5; p++) {
+      cache.remove('gm_dash_cache_v5_p' + p);
       cache.remove('gm_dash_cache_v4_p' + p);
       cache.remove('gm_dash_cache_v3_p' + p);
       cache.remove('gm_dash_cache_v2_p' + p);
@@ -346,6 +347,311 @@ function sheetHasImportRange(sheet) {
   return false;
 }
 
+// ==============================================================================
+// 🛡️ PROBLEM & RISK MANAGEMENT HELPERS (5-STEP WORKFLOW, 3 RISK LEVELS, SLA ENGINE)
+// ==============================================================================
+const PROBLEM_LIST_HEADERS_V2 = [
+  'วันที่แจ้ง',
+  'สาขา',
+  'ความเร่งด่วน',
+  'ความต้องการให้ GM ช่วย',
+  'ขั้นตอนปัจจุบัน',
+  'ประเภทเรื่อง',
+  'หัวเรื่อง',
+  'เนื้อหา',
+  'การแก้ไขปัญหา',
+  'ผู้รับผิดชอบ',
+  'Case ID',
+  'วัน/เวลาที่รับรู้ปัญหา',
+  'เวลาเริ่มจัดการ',
+  'เวลาแจ้งผู้บริหาร',
+  'ผลการดำเนินการและกำหนดติดตาม',
+  'กำหนดติดตาม (Due Date)',
+  'ผลสุดท้ายและหลักฐานปิดเคส',
+  'วันเวลาส่งรายงานอัตโนมัติ',
+  'อัปเดตล่าสุด / AGM Audit'
+];
+
+function normalizeProblemRisk(rawVal) {
+  const s = String(rawVal || '').trim();
+  const lower = s.toLowerCase();
+  if (lower.indexOf('critical') !== -1 || s.indexOf('วิกฤต') !== -1) {
+    return { riskLevel: 'Critical', isLegacyOverdue: false };
+  }
+  if (lower.indexOf('overdue') !== -1 || s.indexOf('เกินกำหนด') !== -1) {
+    return { riskLevel: 'High', isLegacyOverdue: true };
+  }
+  if (lower.indexOf('high') !== -1 || s.indexOf('ด่วน') !== -1 || s.indexOf('สูง') !== -1) {
+    return { riskLevel: 'High', isLegacyOverdue: false };
+  }
+  if (lower.indexOf('low') !== -1 || s.indexOf('ต่ำ') !== -1 || s.indexOf('ทั่วไป') !== -1 || lower.indexOf('normal') !== -1) {
+    return { riskLevel: 'Low', isLegacyOverdue: false };
+  }
+  return { riskLevel: 'Low', isLegacyOverdue: false };
+}
+
+function normalizeProblemStatus(rawVal) {
+  const s = String(rawVal || '').trim();
+  const lower = s.toLowerCase();
+  if (!s) return 'Open';
+  if (lower === 'closed' || s.indexOf('ปิดแล้ว') !== -1 || s.indexOf('ปิดเคส') !== -1 || s.indexOf('จบจริง') !== -1) {
+    return 'Closed';
+  }
+  if (lower === 'resolved' || s.indexOf('รอตรวจสอบ') !== -1 || s.indexOf('รอตรวจผล') !== -1 || s.indexOf('แก้ไขแล้ว') !== -1) {
+    return 'Resolved';
+  }
+  if (lower === 'pending' || s.indexOf('กำลังติดตาม') !== -1 || s.indexOf('รอการตัดสินใจ') !== -1 || s.indexOf('รอติดตาม') !== -1 || s.indexOf('รอดำเนินการ') !== -1) {
+    return 'Pending';
+  }
+  if (lower === 'in progress' || lower === 'inprogress' || s.indexOf('กำลังดำเนินการ') !== -1 || s.indexOf('กำลังแก้ไข') !== -1) {
+    return 'In Progress';
+  }
+  if (lower === 'open' || s.indexOf('รับเรื่อง') !== -1 || s.indexOf('เปิด') !== -1) {
+    return 'Open';
+  }
+  return 'In Progress';
+}
+
+function formatSheetCellDateTime(val, dateOnly) {
+  if (val === undefined || val === null || val === '') return '';
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    try {
+      const tz = 'Asia/Bangkok';
+      if (dateOnly) {
+        return Utilities.formatDate(val, tz, 'yyyy-MM-dd');
+      }
+      const hh = val.getHours();
+      const mm = val.getMinutes();
+      if (hh === 0 && mm === 0) {
+        return Utilities.formatDate(val, tz, 'yyyy-MM-dd');
+      }
+      return Utilities.formatDate(val, tz, 'yyyy-MM-dd HH:mm');
+    } catch (e) {
+      return String(val);
+    }
+  }
+  return String(val).trim();
+}
+
+function parseProblemDateOnly(rawVal) {
+  if (!rawVal) return null;
+  if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
+    return new Date(rawVal.getFullYear(), rawVal.getMonth(), rawVal.getDate(), 0, 0, 0);
+  }
+  const s = String(rawVal).trim();
+  if (!s || s === '-') return null;
+
+  // ISO YYYY-MM-DD (optionally with time)
+  const isoMatch = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) {
+    let y = parseInt(isoMatch[1], 10);
+    if (y > 2400) y -= 543;
+    return new Date(y, parseInt(isoMatch[2], 10) - 1, parseInt(isoMatch[3], 10), 0, 0, 0);
+  }
+
+  // DD/MM/YYYY or DD/MM/YY (supports BE 25xx or 2-digit BE 6x)
+  const slashMatch = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  if (slashMatch) {
+    const d = parseInt(slashMatch[1], 10);
+    const m = parseInt(slashMatch[2], 10);
+    let y = parseInt(slashMatch[3], 10);
+    if (y < 100) {
+      y = y >= 50 ? (1957 + y) : (2000 + y);
+    } else if (y > 2400) {
+      y -= 543;
+    }
+    return new Date(y, m - 1, d, 0, 0, 0);
+  }
+  return null;
+}
+
+function parseProblemDateTime(rawVal, fallbackDateObj) {
+  if (!rawVal) return null;
+  if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
+    return rawVal;
+  }
+  const s = String(rawVal).trim();
+  if (!s || s === '-' || s.indexOf('ไม่ต้องรายงาน') !== -1 || s.indexOf('ยังไม่ได้แจ้ง') !== -1) {
+    return null;
+  }
+
+  // ISO with time: YYYY-MM-DD[T ]HH:mm
+  const isoDt = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})[T\s]+(\d{1,2})[:.](\d{2})/);
+  if (isoDt) {
+    let y = parseInt(isoDt[1], 10);
+    if (y > 2400) y -= 543;
+    return new Date(y, parseInt(isoDt[2], 10) - 1, parseInt(isoDt[3], 10), parseInt(isoDt[4], 10), parseInt(isoDt[5], 10), 0);
+  }
+
+  // DD/MM/YYYY (or YY) + time HH:mm / HH.mm
+  const thDt = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s*(?:เวลา)?\s*(\d{1,2})[:.](\d{2}))?/);
+  if (thDt) {
+    const d = parseInt(thDt[1], 10);
+    const m = parseInt(thDt[2], 10);
+    let y = parseInt(thDt[3], 10);
+    if (y < 100) {
+      y = y >= 50 ? (1957 + y) : (2000 + y);
+    } else if (y > 2400) {
+      y -= 543;
+    }
+    const hh = thDt[4] !== undefined ? parseInt(thDt[4], 10) : 0;
+    const mm = thDt[5] !== undefined ? parseInt(thDt[5], 10) : 0;
+    return new Date(y, m - 1, d, hh, mm, 0);
+  }
+
+  // Time only: HH:mm or HH.mm (combine with fallbackDateObj)
+  const timeOnly = s.match(/^(\d{1,2})[:.](\d{2})\s*(?:น\.?)?$/);
+  if (timeOnly && fallbackDateObj instanceof Date && !isNaN(fallbackDateObj.getTime())) {
+    const hh = parseInt(timeOnly[1], 10);
+    const mm = parseInt(timeOnly[2], 10);
+    const combined = new Date(
+      fallbackDateObj.getFullYear(),
+      fallbackDateObj.getMonth(),
+      fallbackDateObj.getDate(),
+      hh,
+      mm,
+      0
+    );
+    // กรณีข้ามเที่ยงคืน (เช่น รับรู้ 23:50 เริ่มจัดการ 00:05)
+    if (combined.getTime() < fallbackDateObj.getTime() - 6 * 3600 * 1000) {
+      combined.setDate(combined.getDate() + 1);
+    }
+    return combined;
+  }
+
+  // Fallback date only
+  const dOnly = parseProblemDateOnly(s);
+  return dOnly;
+}
+
+function evaluateProblemSla(opts) {
+  const riskLevel = opts.riskLevel || 'Low';
+  const status = opts.status || 'Open';
+  const identifiedDt = parseProblemDateTime(opts.identifiedAt, null);
+  const actionDt = parseProblemDateTime(opts.actionStartedAt, identifiedDt);
+  const reportedStr = String(opts.reportedToExecAt || '').trim();
+  const reportingExempt = (reportedStr.indexOf('ไม่ต้องรายงาน') !== -1 || reportedStr.toLowerCase() === 'n/a');
+  const reportedDt = reportingExempt ? null : parseProblemDateTime(reportedStr, identifiedDt);
+
+  // เกณฑ์ Response Time (นาที): รับรู้ → เริ่มจัดการทันที
+  const responseThresholdMin = riskLevel === 'Critical' ? 15 : (riskLevel === 'High' ? 30 : 240);
+  // เกณฑ์ Reporting Time (นาที): รับรู้ → แจ้งผู้บริหาร (ตามบรีฟ: Critical ทันที ≤30น., High ≤2ชม., Low ≤24ชม.)
+  const reportingThresholdMin = riskLevel === 'Critical' ? 30 : (riskLevel === 'High' ? 120 : 1440);
+
+  let responseMinutes = null;
+  let responseOnTime = null;
+  if (identifiedDt && actionDt) {
+    const diff = Math.round((actionDt.getTime() - identifiedDt.getTime()) / 60000);
+    if (diff >= 0 && diff <= 43200) {
+      responseMinutes = diff;
+      responseOnTime = diff <= responseThresholdMin;
+    }
+  }
+
+  let reportingMinutes = null;
+  let reportingOnTime = null;
+  if (!reportingExempt && identifiedDt && reportedDt) {
+    const diff = Math.round((reportedDt.getTime() - identifiedDt.getTime()) / 60000);
+    if (diff >= 0 && diff <= 43200) {
+      reportingMinutes = diff;
+      reportingOnTime = diff <= reportingThresholdMin;
+    }
+  }
+
+  // คำนวณ Overdue อัตโนมัติจากกำหนดติดตาม (Due Date) หรือสถานะ Legacy Overdue
+  let isOverdue = false;
+  let overdueDays = 0;
+  if (status !== 'Closed') {
+    const dueDt = parseProblemDateOnly(opts.followUpDate);
+    if (dueDt) {
+      const now = new Date();
+      const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+      const diffDays = Math.floor((todayMidnight.getTime() - dueDt.getTime()) / 86400000);
+      if (diffDays > 0) {
+        isOverdue = true;
+        overdueDays = diffDays;
+      }
+    } else if (opts.isLegacyOverdue) {
+      isOverdue = true;
+    }
+  }
+
+  // 5 ขั้นตอนการจัดการปัญหา (Identify → Assess → Take Action → Report & Follow-up → Verify & Close)
+  const step1 = Boolean(opts.subject || opts.detail || opts.identifiedAt);
+  const step2 = Boolean(riskLevel);
+  const step3 = Boolean(opts.actionStartedAt || (opts.initialFix && opts.initialFix !== '-') || ['In Progress', 'Pending', 'Resolved', 'Closed'].indexOf(status) !== -1);
+  const step4 = Boolean(opts.reportedToExecAt || opts.followUpPlan || opts.followUpDate || ['Pending', 'Resolved', 'Closed'].indexOf(status) !== -1);
+  const step5 = status === 'Closed';
+  let workflowStep = 1;
+  if (step5) workflowStep = 5;
+  else if (status === 'Resolved' || step4) workflowStep = 4;
+  else if (step3) workflowStep = 3;
+  else if (step2) workflowStep = 2;
+
+  return {
+    responseMinutes: responseMinutes,
+    responseOnTime: responseOnTime,
+    responseThresholdMin: responseThresholdMin,
+    reportingMinutes: reportingMinutes,
+    reportingOnTime: reportingOnTime,
+    reportingThresholdMin: reportingThresholdMin,
+    reportingExempt: reportingExempt,
+    isOverdue: isOverdue,
+    overdueDays: overdueDays,
+    workflowStep: workflowStep,
+    workflowSteps: {
+      identify: step1,
+      assess: step2,
+      takeAction: step3,
+      reportFollowUp: step4,
+      verifyClose: step5
+    }
+  };
+}
+
+function generatePermanentCaseId(sheet, managerName) {
+  const now = new Date();
+  const yyTh = String((now.getFullYear() + 543) % 100).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const mgrIdx = Math.max(1, MANAGERS.indexOf(managerName) + 1);
+  const mgrTag = String(mgrIdx).padStart(2, '0');
+  const prefix = `PR-${yyTh}${mm}-${mgrTag}-`;
+
+  let maxSeq = 0;
+  try {
+    if (sheet) {
+      const lastRow = sheet.getLastRow();
+      if (lastRow >= 2) {
+        const colK = sheet.getRange(2, 11, lastRow - 1, 1).getValues();
+        for (let i = 0; i < colK.length; i++) {
+          const val = String(colK[i][0] || '').trim();
+          if (val.indexOf(prefix) === 0) {
+            const num = parseInt(val.substring(prefix.length), 10);
+            if (!isNaN(num) && num > maxSeq) maxSeq = num;
+          }
+        }
+      }
+    }
+  } catch (e) { /* ignore */ }
+  return prefix + String(maxSeq + 1).padStart(3, '0');
+}
+
+function parseAgmAuditFromColS(colSVal) {
+  const s = String(colSVal || '').trim();
+  if (!s) return { updatedAt: '', agmAudit: '' };
+  const parts = s.split('|');
+  const updatedAt = String(parts[0] || '').trim();
+  const agmAudit = parts.length > 1 ? String(parts.slice(1).join('|')).replace(/^AGM:\s*/i, '').trim() : '';
+  return { updatedAt: updatedAt, agmAudit: agmAudit };
+}
+
+function formatColSValue(updatedAt, agmAudit) {
+  const u = String(updatedAt || '').trim();
+  const a = String(agmAudit || '').trim();
+  if (a) return `${u} | AGM: ${a}`;
+  return u;
+}
+
 function handleManagerAction(action, params) {
   try {
     const manager = String(params.manager || '').trim();
@@ -473,7 +779,7 @@ function handleManagerAction(action, params) {
       return 2;
     }
 
-    // หาแถวว่างต่อจากรายการปัญหาล่าสุด (สแกนจากล่างขึ้นบน เช็คจากหัวข้อปัญหา Col G หรือรายละเอียด Col H/I เพื่อข้ามแถว Dropdown ว่างด้านล่าง)
+    // หาแถวว่างต่อจากรายการปัญหาล่าสุด (สแกนจากล่างขึ้นบน เช็คจากหัวข้อปัญหา Col G, รายละเอียด Col H/I หรือ Case ID Col K เพื่อข้ามแถว Dropdown ว่างด้านล่าง)
     function findFirstEmptyProblemRow(sheet) {
       const vals = sheet.getDataRange().getValues();
       for (let r = vals.length - 1; r >= 0; r--) {
@@ -481,7 +787,8 @@ function handleManagerAction(action, params) {
         const cG = String(vals[r][6] || '').trim();
         const cH = String(vals[r][7] || '').trim();
         const cI = String(vals[r][8] || '').trim();
-        if (cG !== '' || cH !== '' || cI !== '' || cB === 'สาขา' || cB.includes('หัวข้อ')) {
+        const cK = (vals[r].length > 10) ? String(vals[r][10] || '').trim() : '';
+        if (cG !== '' || cH !== '' || cI !== '' || cK !== '' || cB === 'สาขา' || cB.includes('หัวข้อ')) {
           return Math.max(r + 2, 2);
         }
       }
@@ -757,36 +1064,75 @@ function handleManagerAction(action, params) {
       };
     }
 
-    // 2. ADD PROBLEM (บันทึกลงไฟล์ของผู้จัดการโดยตรง + ซิงค์เข้า Dashboard ทันที)
+    // 2. ADD PROBLEM (บันทึกลงไฟล์ของผู้จัดการโดยตรง 19 คอลัมน์ตามมาตรฐาน Problem & Risk Management + ซิงค์เข้า Dashboard ทันที)
     if (action === 'addProblem') {
       let pSheet = findSheet(manager, 'Problem List');
       if (!pSheet) {
         pSheet = ss.insertSheet('Problem List');
-        pSheet.appendRow(['ลำดับ', 'สาขา', 'ความเร่งด่วน', 'ต้องการให้ GM ช่วยเหลือ', 'สถานะ', 'หมวดหมู่', 'หัวข้อปัญหา', 'รายละเอียดปัญหา', 'การแก้ไขปัญหา']);
+        pSheet.appendRow(PROBLEM_LIST_HEADERS_V2);
       }
 
       const branch = String(params.branch || '').trim();
-      const urgency = String(params.urgency || 'ทั่วไป').trim();
+      const riskNorm = normalizeProblemRisk(params.riskLevel || params.urgency || 'Low');
+      const urgency = riskNorm.riskLevel; // Critical | High | Low
       const needsGmHelp = String(params.needsGmHelp || '-').trim();
-      const status = String(params.status || 'กำลังดำเนินการ').trim();
+      const status = normalizeProblemStatus(params.status || 'Open');
       const category = String(params.category || 'ทั่วไป').trim();
-      const subject = String(params.subject || '').trim();
       const colH = String(params.colH || params.detail || '').trim();
-      const colI = String(params.colI || params.solution || '').trim();
+      const rawSubject = String(params.subject || '').trim();
+      const subject = rawSubject || (colH ? (colH.length > 65 ? colH.substring(0, 65) + '...' : colH) : '');
+      const colI = String(params.colI || params.initialAction || params.solution || '').trim();
+      const responsible = String(params.responsible || '').trim();
+      const identifiedAt = String(params.identifiedAt || '').trim();
+      const actionStartedAt = String(params.actionStartedAt || '').trim();
+      const reportedToExecAt = String(params.reportedToExecAt || '').trim();
+      const followUpPlan = String(params.followUpPlan || '').trim();
+      const followUpDate = String(params.followUpDate || '').trim();
+      const closeEvidence = String(params.closeEvidence || '').trim();
+      const agmAudit = String(params.agmAudit || '').trim();
 
       if (!subject && !branch) {
-        return { status: 'error', message: 'กรุณาระบุหัวข้อปัญหาหรือสาขา' };
+        return { status: 'error', message: 'กรุณาระบุสาขาและรายละเอียดปัญหา' };
       }
 
+      const now = new Date();
+      const tz = 'Asia/Bangkok';
+      const reportDateTh = `${now.getDate()}/${now.getMonth() + 1}/${now.getFullYear() + 543}`;
+      const submittedAt = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm:ss');
+      const updatedInfo = formatColSValue(Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'), agmAudit);
+
       const targetRow = findFirstEmptyProblemRow(pSheet);
-      const rowNum = targetRow - 1;
-      const probCode = 'PB-' + String(rowNum).padStart(2, '0');
-      const existingColA = pSheet.getRange(targetRow, 1).getValue();
-      const existingFormulaA = pSheet.getRange(targetRow, 1).getFormula();
-      if (!existingFormulaA && (existingColA === '' || existingColA === null)) {
-        pSheet.getRange(targetRow, 1).setValue(rowNum);
-      }
-      pSheet.getRange(targetRow, 2, 1, 8).setValues([[branch, urgency, needsGmHelp, status, category, subject, colH, colI]]);
+      const caseId = String(params.caseId || '').trim() || generatePermanentCaseId(pSheet, manager);
+
+      // แน่ใจว่ามีหัวคอลัมน์ K1:S1
+      try {
+        if (pSheet.getLastColumn() < 19 || !String(pSheet.getRange(1, 11).getValue() || '').trim()) {
+          pSheet.getRange(1, 11, 1, 9).setValues([PROBLEM_LIST_HEADERS_V2.slice(10)]);
+        }
+      } catch (hdrErr) {}
+
+      const rowValues = [[
+        reportDateTh,
+        branch,
+        urgency,
+        needsGmHelp,
+        status,
+        category,
+        subject,
+        colH,
+        colI,
+        responsible,
+        caseId,
+        identifiedAt,
+        actionStartedAt,
+        reportedToExecAt,
+        followUpPlan,
+        followUpDate,
+        closeEvidence,
+        submittedAt,
+        updatedInfo
+      ]];
+      pSheet.getRange(targetRow, 1, 1, 19).setValues(rowValues);
       SpreadsheetApp.flush();
 
       // ซิงค์คู่ขนานไปยังไฟล์หลัก (หากชีทหลักไม่ได้ใช้ IMPORTRANGE)
@@ -794,78 +1140,130 @@ function handleManagerAction(action, params) {
         const mainPSheet = findMainOutputSheet(manager, 'Problem List');
         if (mainPSheet && !sheetHasImportRange(mainPSheet)) {
           const mainRow = findFirstEmptyProblemRow(mainPSheet);
-          const mColA = mainPSheet.getRange(mainRow, 1).getValue();
-          const mFormA = mainPSheet.getRange(mainRow, 1).getFormula();
-          if (!mFormA && (mColA === '' || mColA === null)) {
-            mainPSheet.getRange(mainRow, 1).setValue(mainRow - 1);
-          }
-          mainPSheet.getRange(mainRow, 2, 1, 8).setValues([[branch, urgency, needsGmHelp, status, category, subject, colH, colI]]);
+          mainPSheet.getRange(mainRow, 1, 1, 19).setValues(rowValues);
           SpreadsheetApp.flush();
         }
       } catch (syncErr) {
         console.warn('Mirror problem to main sheet warning:', syncErr);
       }
 
-      recordPendingSyncAction({
-        type: 'addProblem',
-        code: probCode,
-        manager: manager,
+      const sla = evaluateProblemSla({
+        riskLevel: urgency,
+        status: status,
+        identifiedAt: identifiedAt,
+        actionStartedAt: actionStartedAt,
+        reportedToExecAt: reportedToExecAt,
+        followUpDate: followUpDate,
+        isLegacyOverdue: false,
+        subject: subject,
+        detail: colH,
+        initialFix: colI,
+        followUpPlan: followUpPlan
+      });
+
+      const recordPayload = {
+        code: caseId,
+        caseId: caseId,
         rowIndex: targetRow,
+        manager: manager,
+        reportDate: reportDateTh,
         branch: branch,
         urgency: urgency,
+        riskLevel: urgency,
+        urgencyType: urgency.toLowerCase(),
         needsGmHelp: needsGmHelp,
+        isNeedGm: Boolean(needsGmHelp && needsGmHelp !== '-' && needsGmHelp !== 'ไม่ระบุ'),
         status: status,
         category: category,
         subject: subject,
         colH: colH,
-        colI: colI
-      });
+        colI: colI,
+        content: colH,
+        solution: colI,
+        problemDetail: colH || '-',
+        initialFix: colI || '-',
+        responsible: responsible,
+        identifiedAt: identifiedAt,
+        actionStartedAt: actionStartedAt,
+        reportedToExecAt: reportedToExecAt,
+        followUpPlan: followUpPlan,
+        followUpDate: followUpDate,
+        closeEvidence: closeEvidence,
+        submittedAt: submittedAt,
+        updatedAt: Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'),
+        agmAudit: agmAudit,
+        responseMinutes: sla.responseMinutes,
+        responseOnTime: sla.responseOnTime,
+        responseThresholdMin: sla.responseThresholdMin,
+        reportingMinutes: sla.reportingMinutes,
+        reportingOnTime: sla.reportingOnTime,
+        reportingThresholdMin: sla.reportingThresholdMin,
+        reportingExempt: sla.reportingExempt,
+        isOverdue: sla.isOverdue,
+        overdueDays: sla.overdueDays,
+        workflowStep: sla.workflowStep,
+        workflowSteps: sla.workflowSteps
+      };
 
+      recordPendingSyncAction(Object.assign({ type: 'addProblem' }, recordPayload));
       clearDashboardCaches();
 
       return {
         status: 'success',
-        message: `แจ้งปัญหาหน้างานลงชีทของ ผจก.${manager} (รหัส ${probCode} / แถวที่ ${targetRow}) สำเร็จแล้ว`,
-        record: {
-          code: probCode,
-          rowIndex: targetRow,
-          manager: manager,
-          branch: branch,
-          urgency: urgency,
-          needsGmHelp: needsGmHelp,
-          status: status,
-          category: category,
-          subject: subject,
-          colH: colH,
-          colI: colI
-        }
+        message: `บันทึกปัญหาลงชีทของ ผจก.${manager} (Case ID: ${caseId} / แถวที่ ${targetRow}) สำเร็จแล้ว`,
+        record: recordPayload
       };
     }
 
-    // 3. UPDATE PROBLEM (อัปเดตทุกฟิลด์ของรายการปัญหาลงในไฟล์ของผู้จัดการโดยตรง + ซิงค์เข้า Dashboard ทันที)
+    // 3. UPDATE PROBLEM (อัปเดตด้วย Case ID เดิมลงในไฟล์ของผู้จัดการโดยตรง + ซิงค์เข้า Dashboard ทันที)
     if (action === 'updateProblem') {
       const pSheet = findSheet(manager, 'Problem List');
       if (!pSheet) {
         return { status: 'error', message: `ไม่พบชีท Problem List ในไฟล์ของ ผจก.${manager}` };
       }
 
+      const targetCaseId = String(params.caseId || params.code || '').trim();
       const targetSubject = String(params.oldSubject || params.subject || '').trim();
       const targetBranch = String(params.oldBranch || params.branch || '').trim();
       const newBranch = params.newBranch !== undefined ? String(params.newBranch).trim() : (params.branch !== undefined ? String(params.branch).trim() : '');
       const newSubject = params.newSubject !== undefined ? String(params.newSubject).trim() : (params.subject !== undefined ? String(params.subject).trim() : '');
       const rowIndex = params.rowIndex ? parseInt(params.rowIndex, 10) : null;
 
+      const normalizedRisk = (params.riskLevel !== undefined && params.riskLevel !== '')
+        ? normalizeProblemRisk(params.riskLevel).riskLevel
+        : ((params.urgency !== undefined && params.urgency !== '') ? normalizeProblemRisk(params.urgency).riskLevel : '');
+      const normalizedStatus = (params.status !== undefined && params.status !== '')
+        ? normalizeProblemStatus(params.status)
+        : '';
+
+      const now = new Date();
+      const tz = 'Asia/Bangkok';
+      const updatedTimeStr = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm');
+      let resolvedCaseId = targetCaseId;
+
       function applyProblemUpdateOnSheet(sheet) {
         if (!sheet) return -1;
         const pData = sheet.getDataRange().getValues();
         let matched = -1;
 
-        if (rowIndex && rowIndex >= 2 && rowIndex <= pData.length) {
+        // 1. ค้นหาจาก Case ID ถาวรในคอลัมน์ K ก่อนเสมอ
+        if (targetCaseId && targetCaseId.indexOf('PR-') === 0) {
+          for (let r = 1; r < pData.length; r++) {
+            const rCaseId = (pData[r].length > 10) ? String(pData[r][10] || '').trim() : '';
+            if (rCaseId === targetCaseId) {
+              matched = r + 1;
+              break;
+            }
+          }
+        }
+        // 2. Fallback: rowIndex + subject
+        if (matched === -1 && rowIndex && rowIndex >= 2 && rowIndex <= pData.length) {
           const rSubject = String(pData[rowIndex - 1][6] || '').trim();
           if (!targetSubject || rSubject === targetSubject) {
             matched = rowIndex;
           }
         }
+        // 3. Fallback: subject + branch
         if (matched === -1 && targetSubject) {
           for (let r = 1; r < pData.length; r++) {
             const rBranch = String(pData[r][1] || '').trim();
@@ -876,6 +1274,7 @@ function handleManagerAction(action, params) {
             }
           }
         }
+        // 4. Fallback: subject only
         if (matched === -1 && targetSubject) {
           for (let r = 1; r < pData.length; r++) {
             const rSubject = String(pData[r][6] || '').trim();
@@ -888,15 +1287,45 @@ function handleManagerAction(action, params) {
         if (matched === -1 && rowIndex && rowIndex >= 2 && rowIndex <= pData.length + 5) {
           matched = rowIndex;
         }
+
         if (matched !== -1) {
+          const existingRow = pData[matched - 1] || [];
+          const existingCaseId = existingRow.length > 10 ? String(existingRow[10] || '').trim() : '';
+          if (!existingCaseId) {
+            resolvedCaseId = (resolvedCaseId && resolvedCaseId.indexOf('PR-') === 0)
+              ? resolvedCaseId
+              : generatePermanentCaseId(sheet, manager);
+            sheet.getRange(matched, 11).setValue(resolvedCaseId);
+          } else {
+            resolvedCaseId = existingCaseId;
+          }
+
           if (newBranch !== '') sheet.getRange(matched, 2).setValue(newBranch);
-          if (params.urgency !== undefined && params.urgency !== '') sheet.getRange(matched, 3).setValue(String(params.urgency));
+          if (normalizedRisk !== '') sheet.getRange(matched, 3).setValue(normalizedRisk);
           if (params.needsGmHelp !== undefined && params.needsGmHelp !== '') sheet.getRange(matched, 4).setValue(String(params.needsGmHelp));
-          if (params.status !== undefined && params.status !== '') sheet.getRange(matched, 5).setValue(String(params.status));
+          if (normalizedStatus !== '') sheet.getRange(matched, 5).setValue(normalizedStatus);
           if (params.category !== undefined && params.category !== '') sheet.getRange(matched, 6).setValue(String(params.category));
           if (newSubject !== '') sheet.getRange(matched, 7).setValue(newSubject);
           if (params.colH !== undefined) sheet.getRange(matched, 8).setValue(String(params.colH));
           if (params.colI !== undefined) sheet.getRange(matched, 9).setValue(String(params.colI));
+          if (params.responsible !== undefined) sheet.getRange(matched, 10).setValue(String(params.responsible).trim());
+          if (params.identifiedAt !== undefined) sheet.getRange(matched, 12).setValue(String(params.identifiedAt).trim());
+          if (params.actionStartedAt !== undefined) sheet.getRange(matched, 13).setValue(String(params.actionStartedAt).trim());
+          if (params.reportedToExecAt !== undefined) sheet.getRange(matched, 14).setValue(String(params.reportedToExecAt).trim());
+          if (params.followUpPlan !== undefined) sheet.getRange(matched, 15).setValue(String(params.followUpPlan).trim());
+          if (params.followUpDate !== undefined) sheet.getRange(matched, 16).setValue(String(params.followUpDate).trim());
+          if (params.closeEvidence !== undefined) sheet.getRange(matched, 17).setValue(String(params.closeEvidence).trim());
+
+          // เก็บ submittedAt เดิมไว้ (ถ้าว่างให้เติมอัตโนมัติ)
+          const existingSubmitted = existingRow.length > 17 ? String(existingRow[17] || '').trim() : '';
+          if (!existingSubmitted) {
+            sheet.getRange(matched, 18).setValue(Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm:ss'));
+          }
+
+          // อัปเดต Col S (updatedAt + AGM Audit)
+          const existingS = parseAgmAuditFromColS(existingRow.length > 18 ? existingRow[18] : '');
+          const finalAudit = params.agmAudit !== undefined ? String(params.agmAudit).trim() : existingS.agmAudit;
+          sheet.getRange(matched, 19).setValue(formatColSValue(updatedTimeStr, finalAudit));
         }
         return matched;
       }
@@ -918,11 +1347,12 @@ function handleManagerAction(action, params) {
 
       SpreadsheetApp.flush();
 
-      const probCode = params.code || ('PB-' + String(matchedRow !== -1 ? matchedRow - 1 : (rowIndex ? rowIndex - 1 : 1)).padStart(2, '0'));
+      const probCode = resolvedCaseId || params.code || ('PB-' + String(matchedRow !== -1 ? matchedRow - 1 : (rowIndex ? rowIndex - 1 : 1)).padStart(2, '0'));
 
-      recordPendingSyncAction({
+      const updateSyncRecord = {
         type: 'updateProblem',
         code: probCode,
+        caseId: probCode,
         manager: manager,
         rowIndex: matchedRow !== -1 ? matchedRow : rowIndex,
         branch: targetBranch,
@@ -931,29 +1361,29 @@ function handleManagerAction(action, params) {
         newSubject: newSubject || targetSubject,
         needsGmHelp: params.needsGmHelp,
         category: params.category,
-        status: params.status,
-        urgency: params.urgency,
+        status: normalizedStatus || params.status,
+        urgency: normalizedRisk || params.urgency,
+        riskLevel: normalizedRisk || params.riskLevel,
         colH: params.colH,
-        colI: params.colI
-      });
+        colI: params.colI,
+        responsible: params.responsible,
+        identifiedAt: params.identifiedAt,
+        actionStartedAt: params.actionStartedAt,
+        reportedToExecAt: params.reportedToExecAt,
+        followUpPlan: params.followUpPlan,
+        followUpDate: params.followUpDate,
+        closeEvidence: params.closeEvidence,
+        agmAudit: params.agmAudit,
+        updatedAt: updatedTimeStr
+      };
 
+      recordPendingSyncAction(updateSyncRecord);
       clearDashboardCaches();
 
       return {
         status: 'success',
-        message: `อัปเดตข้อมูลปัญหาในชีทของ ผจก.${manager} (รหัส ${probCode} / แถวที่ ${matchedRow !== -1 ? matchedRow : matchedMainRow}) สำเร็จแล้ว`,
-        record: {
-          code: probCode,
-          rowIndex: matchedRow !== -1 ? matchedRow : rowIndex,
-          branch: newBranch || targetBranch,
-          subject: newSubject || targetSubject,
-          needsGmHelp: params.needsGmHelp,
-          category: params.category,
-          status: params.status,
-          urgency: params.urgency,
-          colH: params.colH,
-          colI: params.colI
-        }
+        message: `อัปเดตเคส ${probCode} ในชีทของ ผจก.${manager} (แถวที่ ${matchedRow !== -1 ? matchedRow : matchedMainRow}) สำเร็จแล้ว`,
+        record: updateSyncRecord
       };
     }
 
@@ -1229,7 +1659,26 @@ function getGmDashboardDataFast(periodInfo) {
     totalMeetingsDone: 0,
     totalMeetingsExpected: managers.length * 8,
     meetingComplianceAvg: 0,
-    problems: { critical: 0, high: 0, overdue: 0, normal: 0, total: 0 },
+    problems: {
+      critical: 0,
+      high: 0,
+      low: 0,
+      normal: 0,
+      overdue: 0,
+      open: 0,
+      inProgress: 0,
+      pending: 0,
+      resolved: 0,
+      closed: 0,
+      active: 0,
+      total: 0,
+      responseOnTimeCount: 0,
+      responseEvaluatedCount: 0,
+      responseOnTimePct: null,
+      reportingOnTimeCount: 0,
+      reportingEvaluatedCount: 0,
+      reportingOnTimePct: null
+    },
     kpiStatusCount: { green: 0, yellow: 0, red: 0, pending: 0 }
   };
 
@@ -1319,11 +1768,11 @@ function getGmDashboardDataFast(periodInfo) {
       const meetingStatus = actualMeetings >= 8 ? "green" : "red";
 
       // -------------------------------------------------------------
-      // 3.2 รายการปัญหา (Problem List Sheet) - โฟกัสสูงสุด! (เพิ่มคอลัมน์ H และ I)
+      // 3.2 รายการปัญหา (Problem List Sheet V2 - 19 คอลัมน์ A:S ตามมาตรฐาน Problem & Risk Management)
       // -------------------------------------------------------------
       let problemsByBranch = {};
       let managerProblems = [];
-      let mRed = 0, mYellow = 0, mPurple = 0, mNormal = 0;
+      let mRed = 0, mYellow = 0, mPurple = 0, mNormal = 0, mClosed = 0, mActive = 0;
 
       const pSheet = getSheetFuzzy(managerName, 'Problem List');
       const rawProblemsRows = [];
@@ -1331,6 +1780,7 @@ function getGmDashboardDataFast(periodInfo) {
         const pData = pSheet.getDataRange().getValues();
         for (let r = 1; r < pData.length; r++) {
           const row = pData[r];
+          const reportDate = formatSheetCellDateTime(row[0], false);
           const branch = String(row[1] || '').trim();
           const urgency = String(row[2] || '').trim();
           const needsGmHelp = String(row[3] || '').trim();
@@ -1339,12 +1789,23 @@ function getGmDashboardDataFast(periodInfo) {
           const subject = String(row[6] || '').trim();
           const colH = (row.length > 7 && row[7] !== undefined && row[7] !== null) ? String(row[7]).trim() : '';
           const colI = (row.length > 8 && row[8] !== undefined && row[8] !== null) ? String(row[8]).trim() : '';
+          const responsible = (row.length > 9 && row[9] !== undefined && row[9] !== null) ? String(row[9]).trim() : '';
+          const caseId = (row.length > 10 && row[10] !== undefined && row[10] !== null) ? String(row[10]).trim() : '';
+          const identifiedAt = (row.length > 11) ? formatSheetCellDateTime(row[11], false) : '';
+          const actionStartedAt = (row.length > 12) ? formatSheetCellDateTime(row[12], false) : '';
+          const reportedToExecAt = (row.length > 13) ? formatSheetCellDateTime(row[13], false) : '';
+          const followUpPlan = (row.length > 14 && row[14] !== undefined && row[14] !== null) ? String(row[14]).trim() : '';
+          const followUpDate = (row.length > 15) ? formatSheetCellDateTime(row[15], true) : '';
+          const closeEvidence = (row.length > 16 && row[16] !== undefined && row[16] !== null) ? String(row[16]).trim() : '';
+          const submittedAt = (row.length > 17) ? formatSheetCellDateTime(row[17], false) : '';
+          const colSRaw = (row.length > 18 && row[18] !== undefined && row[18] !== null) ? String(row[18]).trim() : '';
 
           // ข้ามแถวว่างที่มีเฉพาะชื่อสาขาจาก Dropdown ล่วงหน้าแต่ไม่มีหัวข้อและไม่มีรายละเอียดปัญหา
-          if (!subject && !colH && !colI) continue;
+          if (!subject && !colH && !colI && !caseId) continue;
 
           rawProblemsRows.push({
             rowIndex: r + 1,
+            reportDate: reportDate,
             branch: branch,
             urgency: urgency,
             needsGmHelp: needsGmHelp,
@@ -1352,7 +1813,17 @@ function getGmDashboardDataFast(periodInfo) {
             category: category,
             subject: subject,
             colH: colH,
-            colI: colI
+            colI: colI,
+            responsible: responsible,
+            caseId: caseId,
+            identifiedAt: identifiedAt,
+            actionStartedAt: actionStartedAt,
+            reportedToExecAt: reportedToExecAt,
+            followUpPlan: followUpPlan,
+            followUpDate: followUpDate,
+            closeEvidence: closeEvidence,
+            submittedAt: submittedAt,
+            colSRaw: colSRaw
           });
         }
       }
@@ -1361,19 +1832,31 @@ function getGmDashboardDataFast(periodInfo) {
       const pendingAddedProbs = pendingSyncList.filter(a => a && a.type === 'addProblem' && a.manager === managerName);
       pendingAddedProbs.forEach(pa => {
         const exists = rawProblemsRows.some(r =>
-          r.subject === pa.subject && (!pa.branch || r.branch === pa.branch)
+          (pa.caseId && r.caseId && r.caseId === pa.caseId) ||
+          (r.subject === pa.subject && (!pa.branch || r.branch === pa.branch))
         );
-        if (!exists && (pa.subject || pa.colH || pa.colI)) {
+        if (!exists && (pa.subject || pa.colH || pa.colI || pa.caseId)) {
           rawProblemsRows.push({
             rowIndex: pa.rowIndex || (rawProblemsRows.length + 2),
+            reportDate: pa.reportDate || '',
             branch: pa.branch || '',
-            urgency: pa.urgency || 'ทั่วไป',
+            urgency: pa.riskLevel || pa.urgency || 'Low',
             needsGmHelp: pa.needsGmHelp || '-',
-            status: pa.status || 'กำลังดำเนินการ',
+            status: pa.status || 'Open',
             category: pa.category || 'ทั่วไป',
             subject: pa.subject || '',
             colH: pa.colH || '',
-            colI: pa.colI || ''
+            colI: pa.colI || '',
+            responsible: pa.responsible || '',
+            caseId: pa.caseId || pa.code || '',
+            identifiedAt: pa.identifiedAt || '',
+            actionStartedAt: pa.actionStartedAt || '',
+            reportedToExecAt: pa.reportedToExecAt || '',
+            followUpPlan: pa.followUpPlan || '',
+            followUpDate: pa.followUpDate || '',
+            closeEvidence: pa.closeEvidence || '',
+            submittedAt: pa.submittedAt || '',
+            colSRaw: formatColSValue(pa.updatedAt || '', pa.agmAudit || '')
           });
         }
       });
@@ -1383,17 +1866,30 @@ function getGmDashboardDataFast(periodInfo) {
       pendingUpdates.forEach(pu => {
         for (let i = 0; i < rawProblemsRows.length; i++) {
           const item = rawProblemsRows[i];
+          const matchByCaseId = pu.caseId && item.caseId && item.caseId === pu.caseId;
           const matchBySubject = pu.subject && item.subject === pu.subject && (!pu.branch || item.branch === pu.branch);
           const matchByRow = pu.rowIndex && item.rowIndex === pu.rowIndex && (!pu.subject || item.subject === pu.subject);
-          if (matchBySubject || matchByRow) {
+          if (matchByCaseId || matchBySubject || matchByRow) {
+            if (pu.caseId) item.caseId = String(pu.caseId).trim();
             if (pu.newBranch) item.branch = String(pu.newBranch).trim();
             if (pu.newSubject) item.subject = String(pu.newSubject).trim();
             if (pu.needsGmHelp !== undefined && pu.needsGmHelp !== '') item.needsGmHelp = String(pu.needsGmHelp).trim();
             if (pu.category !== undefined && pu.category !== '') item.category = String(pu.category).trim();
             if (pu.colH !== undefined) item.colH = String(pu.colH).trim();
             if (pu.colI !== undefined) item.colI = String(pu.colI).trim();
+            if (pu.responsible !== undefined) item.responsible = String(pu.responsible).trim();
+            if (pu.identifiedAt !== undefined) item.identifiedAt = String(pu.identifiedAt).trim();
+            if (pu.actionStartedAt !== undefined) item.actionStartedAt = String(pu.actionStartedAt).trim();
+            if (pu.reportedToExecAt !== undefined) item.reportedToExecAt = String(pu.reportedToExecAt).trim();
+            if (pu.followUpPlan !== undefined) item.followUpPlan = String(pu.followUpPlan).trim();
+            if (pu.followUpDate !== undefined) item.followUpDate = String(pu.followUpDate).trim();
+            if (pu.closeEvidence !== undefined) item.closeEvidence = String(pu.closeEvidence).trim();
             if (pu.status) item.status = String(pu.status).trim();
-            if (pu.urgency) item.urgency = String(pu.urgency).trim();
+            if (pu.riskLevel || pu.urgency) item.urgency = String(pu.riskLevel || pu.urgency).trim();
+            if (pu.updatedAt || pu.agmAudit !== undefined) {
+              const curS = parseAgmAuditFromColS(item.colSRaw);
+              item.colSRaw = formatColSValue(pu.updatedAt || curS.updatedAt, pu.agmAudit !== undefined ? pu.agmAudit : curS.agmAudit);
+            }
           }
         }
       });
@@ -1401,68 +1897,143 @@ function getGmDashboardDataFast(periodInfo) {
       for (let i = 0; i < rawProblemsRows.length; i++) {
         const pRow = rawProblemsRows[i];
         const branch = pRow.branch;
-        const urgency = pRow.urgency;
         const needsGmHelp = pRow.needsGmHelp;
-        const status = pRow.status;
         const category = pRow.category;
         const subject = pRow.subject;
         const colH = pRow.colH;
         const colI = pRow.colI;
 
-        if ((branch || subject) && status !== 'ปิดแล้ว') {
+        if (branch || subject || colH || pRow.caseId) {
           const bKey = branch || 'สาขาทั่วไป';
-          if (!problemsByBranch[bKey]) problemsByBranch[bKey] = { red: 0, yellow: 0, purple: 0, normal: 0, total: 0 };
+          if (!problemsByBranch[bKey]) {
+            problemsByBranch[bKey] = { red: 0, yellow: 0, green: 0, purple: 0, normal: 0, overdue: 0, closed: 0, active: 0, total: 0 };
+          }
 
-          let urgencyType = "normal";
-          const uLower = urgency.toLowerCase();
+          const riskNorm = normalizeProblemRisk(pRow.urgency);
+          const riskLevel = riskNorm.riskLevel; // Critical | High | Low
+          const statusNorm = normalizeProblemStatus(pRow.status); // Open | In Progress | Pending | Resolved | Closed
+          const isClosed = statusNorm === 'Closed';
+          const parsedS = parseAgmAuditFromColS(pRow.colSRaw);
 
-          if (urgency.includes('Critical') || uLower.includes('critical') || urgency.includes('วิกฤต')) {
-            problemsByBranch[bKey].red++;
-            mRed++;
-            summaryTotals.problems.critical++;
-            urgencyType = "critical";
-          } else if (urgency.includes('High') || uLower.includes('high') || urgency.includes('ด่วน')) {
-            problemsByBranch[bKey].yellow++;
-            mYellow++;
-            summaryTotals.problems.high++;
-            urgencyType = "high";
-          } else if (urgency.includes('Overdue') || uLower.includes('overdue') || urgency.includes('เกินกำหนด')) {
-            problemsByBranch[bKey].purple++;
-            mPurple++;
-            summaryTotals.problems.overdue++;
-            urgencyType = "overdue";
-          } else {
-            problemsByBranch[bKey].normal++;
-            mNormal++;
+          const sla = evaluateProblemSla({
+            riskLevel: riskLevel,
+            status: statusNorm,
+            identifiedAt: pRow.identifiedAt,
+            actionStartedAt: pRow.actionStartedAt,
+            reportedToExecAt: pRow.reportedToExecAt,
+            followUpDate: pRow.followUpDate,
+            isLegacyOverdue: riskNorm.isLegacyOverdue,
+            subject: subject,
+            detail: colH,
+            initialFix: colI,
+            followUpPlan: pRow.followUpPlan
+          });
+
+          // สรุปภาพรวมทั้งองค์กร (นับทุกเคสรวม Closed สำหรับ 6 KPI หลักตามบรีฟ)
+          summaryTotals.problems.total++;
+          if (riskLevel === 'Critical') summaryTotals.problems.critical++;
+          else if (riskLevel === 'High') summaryTotals.problems.high++;
+          else {
+            summaryTotals.problems.low++;
             summaryTotals.problems.normal++;
-            urgencyType = "normal";
+          }
+
+          if (statusNorm === 'Open') summaryTotals.problems.open++;
+          else if (statusNorm === 'In Progress') summaryTotals.problems.inProgress++;
+          else if (statusNorm === 'Pending') summaryTotals.problems.pending++;
+          else if (statusNorm === 'Resolved') summaryTotals.problems.resolved++;
+          else if (statusNorm === 'Closed') summaryTotals.problems.closed++;
+
+          if (isClosed) {
+            problemsByBranch[bKey].closed++;
+            mClosed++;
+          } else {
+            summaryTotals.problems.active++;
+            problemsByBranch[bKey].active++;
+            mActive++;
+            if (riskLevel === 'Critical') {
+              problemsByBranch[bKey].red++;
+              mRed++;
+            } else if (riskLevel === 'High') {
+              problemsByBranch[bKey].yellow++;
+              mYellow++;
+            } else {
+              problemsByBranch[bKey].green++;
+              problemsByBranch[bKey].normal++;
+              mNormal++;
+            }
+            if (sla.isOverdue) {
+              summaryTotals.problems.overdue++;
+              problemsByBranch[bKey].purple++;
+              problemsByBranch[bKey].overdue++;
+              mPurple++;
+            }
           }
           problemsByBranch[bKey].total++;
+
+          if (sla.responseOnTime !== null) {
+            summaryTotals.problems.responseEvaluatedCount++;
+            if (sla.responseOnTime) summaryTotals.problems.responseOnTimeCount++;
+          }
+          if (sla.reportingOnTime !== null) {
+            summaryTotals.problems.reportingEvaluatedCount++;
+            if (sla.reportingOnTime) summaryTotals.problems.reportingOnTimeCount++;
+          }
 
           let isNeedGm = false;
           if (needsGmHelp && needsGmHelp !== '-' && needsGmHelp !== 'ไม่ระบุ') {
             isNeedGm = true;
           }
 
-          const probCode = 'PB-' + String(allProblemsList.length + 1).padStart(2, '0');
+          const fallbackCode = 'PB-' + String(MANAGERS.indexOf(managerName) + 1).padStart(2, '0') + '-' + String(pRow.rowIndex).padStart(3, '0');
+          const probCode = pRow.caseId || fallbackCode;
+
           const probItem = {
             code: probCode,
+            caseId: pRow.caseId || '',
             rowIndex: pRow.rowIndex,
             manager: managerName,
+            reportDate: pRow.reportDate || '',
             branch: bKey,
-            urgency: urgency || 'ทั่วไป',
-            urgencyType: urgencyType,
+            urgency: riskLevel,
+            rawUrgency: pRow.urgency || riskLevel,
+            riskLevel: riskLevel,
+            urgencyType: riskLevel.toLowerCase(),
+            isLegacyOverdue: riskNorm.isLegacyOverdue,
             needsGmHelp: needsGmHelp || '-',
             isNeedGm: isNeedGm,
-            status: status || 'กำลังดำเนินการ',
+            status: statusNorm,
+            rawStatus: pRow.status || statusNorm,
+            isClosed: isClosed,
             category: category || 'ทั่วไป',
-            subject: subject || '(ไม่ได้ระบุหัวข้อ)',
+            subject: subject || (colH ? (colH.length > 65 ? colH.substring(0, 65) + '...' : colH) : '(ไม่ได้ระบุหัวข้อ)'),
             colH: colH,
             colI: colI,
             content: colH,
             solution: colI,
             problemDetail: colH || '-',
-            initialFix: colI || '-'
+            initialFix: colI || '-',
+            responsible: pRow.responsible || '',
+            identifiedAt: pRow.identifiedAt || '',
+            actionStartedAt: pRow.actionStartedAt || '',
+            reportedToExecAt: pRow.reportedToExecAt || '',
+            followUpPlan: pRow.followUpPlan || '',
+            followUpDate: pRow.followUpDate || '',
+            closeEvidence: pRow.closeEvidence || '',
+            submittedAt: pRow.submittedAt || '',
+            updatedAt: parsedS.updatedAt || '',
+            agmAudit: parsedS.agmAudit || '',
+            responseMinutes: sla.responseMinutes,
+            responseOnTime: sla.responseOnTime,
+            responseThresholdMin: sla.responseThresholdMin,
+            reportingMinutes: sla.reportingMinutes,
+            reportingOnTime: sla.reportingOnTime,
+            reportingThresholdMin: sla.reportingThresholdMin,
+            reportingExempt: sla.reportingExempt,
+            isOverdue: sla.isOverdue,
+            overdueDays: sla.overdueDays,
+            workflowStep: sla.workflowStep,
+            workflowSteps: sla.workflowSteps
           };
           managerProblems.push(probItem);
           allProblemsList.push(probItem);
@@ -1764,7 +2335,9 @@ function getGmDashboardDataFast(periodInfo) {
           yellow: mYellow,
           purple: mPurple,
           normal: mNormal,
-          total: mRed + mYellow + mPurple + mNormal
+          closed: mClosed,
+          active: mActive,
+          total: mActive + mClosed
         }
       });
 
@@ -1776,7 +2349,12 @@ function getGmDashboardDataFast(periodInfo) {
   summaryTotals.meetingComplianceAvg = summaryTotals.totalMeetingsExpected > 0
     ? Math.round((summaryTotals.totalMeetingsDone / summaryTotals.totalMeetingsExpected) * 100)
     : 0;
-  summaryTotals.problems.total = summaryTotals.problems.critical + summaryTotals.problems.high + summaryTotals.problems.overdue + summaryTotals.problems.normal;
+  summaryTotals.problems.responseOnTimePct = summaryTotals.problems.responseEvaluatedCount > 0
+    ? Math.round((summaryTotals.problems.responseOnTimeCount / summaryTotals.problems.responseEvaluatedCount) * 100)
+    : null;
+  summaryTotals.problems.reportingOnTimePct = summaryTotals.problems.reportingEvaluatedCount > 0
+    ? Math.round((summaryTotals.problems.reportingOnTimeCount / summaryTotals.problems.reportingEvaluatedCount) * 100)
+    : null;
 
   return {
     summary: summaryTotals,
