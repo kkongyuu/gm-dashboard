@@ -190,10 +190,11 @@ const MANAGER_PINS = {
 
 function bumpDashboardDataVersion() {
   try {
-    const props = PropertiesService.getScriptProperties();
     const ver = String(Date.now());
+    const props = PropertiesService.getScriptProperties();
     props.setProperty('GM_DATA_VERSION', ver);
     const cache = CacheService.getScriptCache();
+    cache.put('gm_dash_prop_ver_cache', ver, 21600); // แคช 6 ชม. ลดการอ่าน PropertiesService ลง 95%
     cache.remove('gm_dash_sheet_sig_v2');
     return ver;
   } catch (e) {
@@ -203,14 +204,19 @@ function bumpDashboardDataVersion() {
 
 /**
  * Ultra-Low Quota Version Check:
- * - includeSheetScan = false (default 95%+ ของคำขอ): อ่านเฉพาะ PropertiesService + CacheService (~0.05 วิ) ไม่เปิด Spreadsheet เลย!
+ * - อ่าน GM_DATA_VERSION จาก CacheService ก่อน (ไม่หักโควต้า PropertiesService 50,000/วัน!)
+ * - includeSheetScan = false (default 95%+ ของคำขอ): อ่านเฉพาะ CacheService (~0.03 วิ) ไม่เปิด Spreadsheet และแทบไม่แตะ PropertiesService เลย!
  * - includeSheetScan = true (ส่งมาไม่เกิน 1 ครั้งทุก 5 นาที): สแกนเฉพาะ 12 ชีท Problem List และแคชร่วมกันทั้งระบบ 300 วินาที (5 นาที)
  */
 function getDashboardDataVersion(includeSheetScan) {
   try {
-    const props = PropertiesService.getScriptProperties();
-    const propVer = props.getProperty('GM_DATA_VERSION') || '0';
     const cache = CacheService.getScriptCache();
+    let propVer = cache.get('gm_dash_prop_ver_cache');
+    if (!propVer) {
+      const props = PropertiesService.getScriptProperties();
+      propVer = props.getProperty('GM_DATA_VERSION') || '0';
+      cache.put('gm_dash_prop_ver_cache', propVer, 21600); // แคช 6 ชม.
+    }
     const cacheKey = 'gm_dash_sheet_sig_v2';
     const cachedSig = cache.get(cacheKey);
 

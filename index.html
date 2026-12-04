@@ -1030,23 +1030,24 @@
           <p class="text-xs text-slate-500 mt-3.5">สถานะยอดจริงเทียบเกณฑ์รอบปัจจุบัน</p>
         </div>
 
-        <!-- Card 3: ปัญหาเร่งด่วนคงค้าง -->
+        <!-- Card 3: KPI ผจก. — Risk Level (ย้ายมาจากแท็บปัญหาตามบรีฟ) -->
         <div class="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm hover:shadow-md transition">
           <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">ปัญหาคงค้าง (Problems)</span>
+            <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">KPI ผจก. — Risk Level</span>
             <div class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
-              <i data-lucide="alert-circle" class="w-5 h-5"></i>
+              <i data-lucide="shield-alert" class="w-5 h-5"></i>
             </div>
           </div>
-          <div class="mt-3 flex items-baseline justify-between">
+          <div class="mt-3 flex items-baseline justify-between gap-2">
             <div class="text-2xl font-bold text-rose-600" id="cardTotalProblems">0</div>
-            <div class="flex space-x-1.5 text-xs font-bold">
-              <span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700" title="Critical" id="cardProbRed">🔴 0</span>
-              <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700" title="High" id="cardProbYellow">🟡 0</span>
-              <span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700" title="Overdue" id="cardProbPurple">🟣 0</span>
+            <div class="flex flex-wrap gap-1 text-xs font-bold">
+              <span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700" title="Critical วิกฤต" id="cardProbRed">🔴 0</span>
+              <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700" title="High สูง" id="cardProbYellow">🟡 0</span>
+              <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700" title="Low ต่ำ" id="cardProbGreen">🟢 0</span>
+              <span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700" title="Overdue เลยกำหนด" id="cardProbPurple">⚠️ 0</span>
             </div>
           </div>
-          <p class="text-xs text-slate-500 mt-2">รายการที่อยู่ระหว่างดำเนินการทั้งหมด</p>
+          <p class="text-xs text-slate-500 mt-2">ระดับความเสี่ยงคงค้างรายผู้จัดการ (🔴 วิกฤต • 🟡 สูง • 🟢 ต่ำ)</p>
         </div>
 
         <!-- Card 4: ยอดเบิกจ่ายรวมเดือนนี้ -->
@@ -1149,7 +1150,7 @@
                 <th class="py-3 px-3 text-center">% Compliance</th>
                 <th class="py-3 px-3 text-center">สถานะประชุม</th>
                 <th class="py-3 px-3 text-center">เป้าหมายธุรกิจ (3 รอบ: 1-10 • 1-20 • 1-31)</th>
-                <th class="py-3 px-3 text-center">ปัญหาคงค้าง (🔴 🟡 🟣)</th>
+                <th class="py-3 px-3 text-center">Risk Level (KPI ผจก. 🔴 🟡 🟢)</th>
                 <th class="py-3 px-4 text-right">รายละเอียด</th>
               </tr>
             </thead>
@@ -1278,8 +1279,8 @@
         </div>
       </div>
 
-      <!-- 2. Executive 6 Core KPI Cards (ตามบรีฟข้อ 6: ผู้บริหารเห็น 6 ตัวหลักทันที ไม่ต้องอ่านทุก Report) -->
-      <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+      <!-- 2. Executive 5 Core Problem Cards (Risk Level แยกไปอยู่ในส่วน KPI ผจก.) -->
+      <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
         
         <!-- KPI 1: Total Problems -->
         <div onclick="resetProblemFilters()" class="cursor-pointer bg-white border border-slate-200 rounded-2xl p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between">
@@ -1296,33 +1297,10 @@
           <p class="text-xxs text-slate-500 mt-1" id="statProbTotalSub">คงค้าง 0 • ปิดแล้ว 0</p>
         </div>
 
-        <!-- KPI 2: Risk Level (🔴🟡🟢) -->
-        <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-slate-700">2. Risk Level</span>
-            <span class="text-xxxs text-slate-400 font-medium">แตะสีเพื่อกรอง</span>
-          </div>
-          <div class="mt-2 grid grid-cols-3 gap-1.5 text-center">
-            <button type="button" onclick="filterProblemRisk('Critical')" id="cardRiskCritical" class="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 transition">
-              <div class="text-xxxs font-bold text-rose-700">🔴 วิกฤต</div>
-              <div class="text-lg font-black text-rose-700 leading-tight" id="statProbCritical">0</div>
-            </button>
-            <button type="button" onclick="filterProblemRisk('High')" id="cardRiskHigh" class="p-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 transition">
-              <div class="text-xxxs font-bold text-amber-700">🟡 สูง</div>
-              <div class="text-lg font-black text-amber-700 leading-tight" id="statProbHigh">0</div>
-            </button>
-            <button type="button" onclick="filterProblemRisk('Low')" id="cardRiskNormal" class="p-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition">
-              <div class="text-xxxs font-bold text-emerald-700">🟢 ต่ำ</div>
-              <div class="text-lg font-black text-emerald-700 leading-tight" id="statProbNormal">0</div>
-            </button>
-          </div>
-          <p class="text-xxs text-slate-400 mt-1">ประเมินตามผลกระทบจริง</p>
-        </div>
-
-        <!-- KPI 3: Response On Time -->
+        <!-- KPI 2: Response On Time -->
         <div onclick="filterProblemSla('RESPONSE_LATE')" id="cardResponseOnTime" class="cursor-pointer bg-sky-50/70 border border-sky-200 rounded-2xl p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between">
           <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-sky-900">3. Response On Time</span>
+            <span class="text-xs font-bold text-sky-900">2. Response On Time</span>
             <div class="w-7 h-7 rounded-lg bg-sky-100 flex items-center justify-center text-sky-700">
               <i data-lucide="zap" class="w-4 h-4"></i>
             </div>
@@ -1333,10 +1311,10 @@
           <p class="text-xxs text-sky-700 mt-1 font-medium" id="statResponseOnTimeSub">รับรู้ → เริ่มจัดการทันที</p>
         </div>
 
-        <!-- KPI 4: Reporting On Time -->
+        <!-- KPI 3: Reporting On Time -->
         <div onclick="filterProblemSla('REPORTING_LATE')" id="cardReportingOnTime" class="cursor-pointer bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between">
           <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-indigo-900">4. Reporting On Time</span>
+            <span class="text-xs font-bold text-indigo-900">3. Reporting On Time</span>
             <div class="w-7 h-7 rounded-lg bg-indigo-100 flex items-center justify-center text-indigo-700">
               <i data-lucide="bell-ring" class="w-4 h-4"></i>
             </div>
@@ -1347,10 +1325,10 @@
           <p class="text-xxs text-indigo-700 mt-1 font-medium" id="statReportingOnTimeSub">แจ้งผู้บริหารทันเกณฑ์</p>
         </div>
 
-        <!-- KPI 5: Pending / Overdue -->
+        <!-- KPI 4: Pending / Overdue -->
         <div onclick="filterProblemSla('OVERDUE')" id="cardRiskOverdue" class="cursor-pointer bg-orange-50/80 border border-orange-200 rounded-2xl p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between">
           <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-orange-900">5. Pending / Overdue</span>
+            <span class="text-xs font-bold text-orange-900">4. Pending / Overdue</span>
             <div class="w-7 h-7 rounded-lg bg-orange-100 flex items-center justify-center text-orange-700">
               <i data-lucide="clock" class="w-4 h-4"></i>
             </div>
@@ -1363,10 +1341,10 @@
           <span class="hidden" id="statProbOverdue">0</span>
         </div>
 
-        <!-- KPI 6: Closed -->
-        <div onclick="filterProblemStatus('Closed')" id="cardStatusClosed" class="cursor-pointer bg-emerald-50/80 border border-emerald-200 rounded-2xl p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between">
+        <!-- KPI 5: Closed -->
+        <div onclick="filterProblemStatus('Closed')" id="cardStatusClosed" class="col-span-2 md:col-span-1 cursor-pointer bg-emerald-50/80 border border-emerald-200 rounded-2xl p-4 shadow-sm hover:shadow-md transition flex flex-col justify-between">
           <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-emerald-900">6. Closed</span>
+            <span class="text-xs font-bold text-emerald-900">5. Closed</span>
             <div class="w-7 h-7 rounded-lg bg-emerald-100 flex items-center justify-center text-emerald-700">
               <i data-lucide="check-circle-2" class="w-4 h-4"></i>
             </div>
@@ -5300,13 +5278,23 @@
       document.getElementById('cardKpiYellow').textContent = `🟡 ${summary.kpiStatusCount.yellow}`;
       document.getElementById('cardKpiRed').textContent = `🔴 ${summary.kpiStatusCount.red}`;
 
-      // Problem Card (แสดงจำนวนเคสคงค้างที่ยังไม่ปิดบน Overview และ Badge)
-      const activeProbsCount = summary.problems.active !== undefined ? summary.problems.active : summary.problems.total;
-      document.getElementById('cardTotalProblems').textContent = activeProbsCount;
-      document.getElementById('cardProbRed').textContent = `🔴 ${summary.problems.critical}`;
-      document.getElementById('cardProbYellow').textContent = `🟡 ${summary.problems.high}`;
-      document.getElementById('cardProbPurple').textContent = `🟣 ${summary.problems.overdue}`;
-      document.getElementById('tabProblemBadge').textContent = activeProbsCount;
+      // Manager Risk Level KPI Card (แสดงเฉพาะระดับความเสี่ยงของเคสที่ยังไม่ปิดบนภาพรวม GM Monitor)
+      const allProbsTop = (dashboardState.data && dashboardState.data.gmReport && Array.isArray(dashboardState.data.gmReport.problemsList))
+        ? dashboardState.data.gmReport.problemsList
+        : [];
+      const activeProbsTop = allProbsTop.filter(p => !p.isClosed && p.status !== 'Closed');
+      const activeCritTop = activeProbsTop.filter(p => (p.riskLevel || p.urgency) === 'Critical').length;
+      const activeHighTop = activeProbsTop.filter(p => (p.riskLevel || p.urgency) === 'High').length;
+      const activeLowTop = activeProbsTop.filter(p => (p.riskLevel || p.urgency) === 'Low').length;
+      const activeOverdueTop = activeProbsTop.filter(p => p.isOverdue).length;
+
+      document.getElementById('cardTotalProblems').textContent = activeProbsTop.length;
+      document.getElementById('cardProbRed').textContent = `🔴 ${activeCritTop}`;
+      document.getElementById('cardProbYellow').textContent = `🟡 ${activeHighTop}`;
+      const greenCardEl = document.getElementById('cardProbGreen');
+      if (greenCardEl) greenCardEl.textContent = `🟢 ${activeLowTop}`;
+      document.getElementById('cardProbPurple').textContent = `⚠️ ${activeOverdueTop}`;
+      document.getElementById('tabProblemBadge').textContent = activeProbsTop.length;
 
       // Accounting Card
       document.getElementById('cardTotalWithdrawal').textContent = (accounting.totalAmount || 0).toLocaleString() + ' ฿';
@@ -5472,11 +5460,12 @@
           <td class="py-3 px-3 text-center">${meetingBadge}</td>
           <td class="py-3 px-3 text-center">${busBadge3Rounds}</td>
           <td class="py-3 px-3 text-center">
-            <span class="font-bold text-xs space-x-1">
-              <span class="text-rose-600">(${m.totalProblems.red})</span>
-              <span class="text-amber-500">(${m.totalProblems.yellow})</span>
-              <span class="text-purple-600">(${m.totalProblems.purple})</span>
-            </span>
+            <div class="inline-flex flex-wrap items-center justify-center gap-1 font-bold text-xxs">
+              <span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200" title="Critical วิกฤต">🔴 ${m.totalProblems.red || 0}</span>
+              <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200" title="High สูง">🟡 ${m.totalProblems.yellow || 0}</span>
+              <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200" title="Low ต่ำ">🟢 ${m.totalProblems.normal || 0}</span>
+              ${(m.totalProblems.purple || 0) > 0 ? `<span class="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200" title="เลยกำหนด">⚠️ ${m.totalProblems.purple}</span>` : ''}
+            </div>
           </td>
           <td class="py-3 px-4 text-right">
             <div class="flex items-center justify-end gap-1.5">
@@ -11297,7 +11286,7 @@
 
             <div class="bg-[#22262B] rounded-xl p-3.5 border border-[#2E353D]">
               <div class="flex items-center justify-between text-xxs text-[#8A95A0]">
-                <span>⚠️ ปัญหาคงค้างในเขต</span>
+                <span>🎯 KPI ผจก. — Risk Level</span>
                 <span>🔴 ${critProbs} 🟡 ${highProbs} 🟢 ${lowProbs}</span>
               </div>
               <div class="text-xl sm:text-2xl font-black mt-1 text-[#E6EDF3]">
