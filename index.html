@@ -3752,6 +3752,9 @@
       selectedProblemCode: null,
       problemNeedsGmOnly: false,
       problemHideClosed: false,
+      mgrPortalProblemFilter: 'ALL',
+      lastKnownDataVersion: null,
+      isFetchingData: false,
       currentManager: null,
       pendingPinManager: null,
       isLockedManagerMode: false
@@ -4848,14 +4851,113 @@
     // =========================================================================
     // 3. FETCH & LOAD DATA (100% LIVE GOOGLE SHEETS ONLY - ALL 3 PERIODS AT ONCE)
     // =========================================================================
-    async function fetchDashboardData(isForcedRefresh = false) {
-      const refreshIcon = document.getElementById('refreshIcon');
-      if (refreshIcon) refreshIcon.classList.add('animate-spin');
+    // =========================================================================
+    // SMART AUTO-SYNC ENGINE (ตรวจจับการเปลี่ยนแปลงแบบเบา — รีเฟรชเฉพาะเมื่อมีข้อมูลใหม่จริง!)
+    // =========================================================================
+    let smartAutoSyncTimer = null;
+    let isCheckingDataVersion = false;
 
-      // Clear any older cache versions
+    function isAnyInputModalOpen() {
+      const modalIds = ['problemInputModal', 'updateProblemModal', 'meetingInputModal', 'updateMeetingModal', 'reportGmModal', 'settingsModal', 'managerPinModal'];
+      return modalIds.some(id => {
+        const el = document.getElementById(id);
+        return el && !el.classList.contains('hidden');
+      });
+    }
+
+    function broadcastLocalSyncPing() {
+      try {
+        localStorage.setItem('gm_data_sync_ping', String(Date.now()));
+      } catch (e) { /* ignore */ }
+    }
+
+    async function checkForDataUpdatesSilently(triggerReason = 'poll') {
+      if (isCheckingDataVersion || dashboardState.isFetchingData) return;
+      if (document.visibilityState !== 'visible') return;
+      if (isAnyInputModalOpen()) return;
+      if (dashboardState.isLockedManagerMode && dashboardState.currentManager && !isManagerPinUnlocked(dashboardState.currentManager)) return;
+
+      isCheckingDataVersion = true;
+      try {
+        let serverVersion = null;
+        if (typeof google !== 'undefined' && google.script && google.script.run) {
+          serverVersion = await new Promise((resolve) => {
+            google.script.run
+              .withSuccessHandler(res => resolve(res && res.version ? res.version : null))
+              .withFailureHandler(() => resolve(null))
+              .getDashboardDataVersion(false);
+          });
+        } else {
+          const activeApiUrl = dashboardState.apiUrl || DEFAULT_LIVE_API_URL;
+          const res = await fetch(`${activeApiUrl}?action=checkVersion&_t=${Date.now()}`);
+          if (res.ok) {
+            const json = await res.json();
+            if (json && json.status === 'success' && json.version) {
+              serverVersion = json.version;
+            }
+          }
+        }
+
+        if (!serverVersion) return;
+
+        // ครั้งแรกที่รู้เวอร์ชัน: จำค่าไว้เฉยๆ ไม่ต้องรีเฟรชซ้ำ
+        if (!dashboardState.lastKnownDataVersion) {
+          dashboardState.lastKnownDataVersion = serverVersion;
+          return;
+        }
+
+        // หากเวอร์ชันเหมือนเดิม = ไม่มีการอัปเดตใดๆ -> ห้ามรีเฟรช!
+        if (serverVersion === dashboardState.lastKnownDataVersion) {
+          return;
+        }
+
+        // พบการอัปเดตข้อมูลใหม่จริง -> ดึงข้อมูลใหม่แบบเงียบๆ อัปเดตหน้าจอทันที!
+        dashboardState.lastKnownDataVersion = serverVersion;
+        await fetchDashboardData(true, { silent: true, autoSynced: true });
+      } catch (e) {
+        // เงียบไว้ไม่รบกวนผู้ใช้หากเช็กพื้นหลังไม่สำเร็จชั่วคราว
+      } finally {
+        isCheckingDataVersion = false;
+      }
+    }
+
+    function startSmartAutoSync() {
+      if (smartAutoSyncTimer) clearInterval(smartAutoSyncTimer);
+      // เช็กเวอร์ชันแบบเบาๆ ทุก 20 วินาที (เฉพาะเมื่อเปิดแท็บอยู่และไม่ได้เปิดฟอร์มพิมพ์งาน)
+      smartAutoSyncTimer = setInterval(() => {
+        checkForDataUpdatesSilently('interval');
+      }, 20000);
+
+      // เช็กทันทีเมื่อสลับกลับมาดูแท็บนี้
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          checkForDataUpdatesSilently('visibility');
+        }
+      });
+
+      // ซิงค์ทันที (<100ms) ระหว่างแท็บในเบราว์เซอร์เดียวกันเมื่อมีการบันทึกจากอีกแท็บ
+      window.addEventListener('storage', (ev) => {
+        if (ev.key === 'gm_data_sync_ping' && ev.newValue) {
+          if (!isAnyInputModalOpen()) {
+            fetchDashboardData(true, { silent: true, autoSynced: true });
+          }
+        }
+      });
+    }
+
+    async function fetchDashboardData(isForcedRefresh = false, options = {}) {
+      const isSilent = Boolean(options && options.silent);
+      const isAutoSynced = Boolean(options && options.autoSynced);
+      if (dashboardState.isFetchingData && isSilent) return;
+      dashboardState.isFetchingData = true;
+
+      const refreshIcon = document.getElementById('refreshIcon');
+      if (refreshIcon && !isSilent) refreshIcon.classList.add('animate-spin');
+
+      // Clear any older cache versions (bump to v12 for migrated Problem & Risk V2)
       const CACHE_PREFIX = dashboardState.isLockedManagerMode && dashboardState.currentManager
-        ? `gm_dash_cache_v11_monthly_mgr_${dashboardState.currentManager}`
-        : 'gm_dash_cache_v11_monthly_live';
+        ? `gm_dash_cache_v12_monthly_mgr_${dashboardState.currentManager}`
+        : 'gm_dash_cache_v12_monthly_live';
       try {
         Object.keys(localStorage)
           .filter(k => k.startsWith('gm_dash_cache') && !k.startsWith(CACHE_PREFIX))
@@ -4865,14 +4967,15 @@
       let hasLocalCache = false;
 
       // ⚡ ขั้นตอนที่ 1: ตรวจสอบแคชข้อมูลจริงจาก Google Sheet ในเบราว์เซอร์
-      if (isForcedRefresh) {
+      if (isForcedRefresh && !isSilent) {
         clearLocalDashboardCache();
-      } else {
+      } else if (!isForcedRefresh) {
         try {
           const cachedStr = localStorage.getItem(cacheKey);
           if (cachedStr) {
             const parsed = JSON.parse(cachedStr);
             if (parsed && parsed.gmReport) {
+              if (parsed.dataVersion) dashboardState.lastKnownDataVersion = parsed.dataVersion;
               dashboardState.data = sanitizeDashboardData(parsed);
               renderDashboard();
               hideGlobalLoader();
@@ -4884,49 +4987,45 @@
         }
       }
 
-      if (!hasLocalCache) {
+      if (!hasLocalCache && !isSilent) {
         showGlobalLoader('กำลังซิงค์ข้อมูลทั้ง 3 รอบ (1-10 • 1-20 • 1-31)...', 'ประมวลผลข้อมูลการประชุม ผลประกอบการ KPI ครบทั้ง 3 รอบ และสถานะการปฏิบัติงานสาขา...');
       }
 
       try {
-        // -------------------------------------------------------------
-        // กรณี A: เปิดใช้งานผ่านระบบ Web App โดยตรง
-        // -------------------------------------------------------------
         const storedCasesSheetId = (localStorage.getItem('gm_cases_spreadsheet_id') || '').trim();
         const casesParam = storedCasesSheetId ? `&casesSpreadsheetId=${encodeURIComponent(storedCasesSheetId)}` : '';
 
         if (typeof google !== 'undefined' && google.script && google.script.run) {
-          google.script.run
-            .withSuccessHandler(function(serverData) {
-              if (serverData) {
-                dashboardState.data = sanitizeDashboardData(serverData);
-                localStorage.setItem(cacheKey, JSON.stringify(dashboardState.data));
-                renderDashboard();
-              }
-              if (refreshIcon) refreshIcon.classList.remove('animate-spin');
-              hideGlobalLoader();
-            })
-            .withFailureHandler(function(err) {
-              console.error('Server Error:', err);
-              if (!hasLocalCache) {
-                alert('ไม่สามารถซิงค์ข้อมูลจากระบบฐานข้อมูลได้: ' + (err.message || err));
-              }
-              if (refreshIcon) refreshIcon.classList.remove('animate-spin');
-              hideGlobalLoader();
-            })
-            .getAllDashboardData(0, storedCasesSheetId);
+          await new Promise((resolve) => {
+            google.script.run
+              .withSuccessHandler(function(serverData) {
+                if (serverData) {
+                  if (serverData.dataVersion) dashboardState.lastKnownDataVersion = serverData.dataVersion;
+                  dashboardState.data = sanitizeDashboardData(serverData);
+                  try { localStorage.setItem(cacheKey, JSON.stringify(dashboardState.data)); } catch (e) {}
+                  renderDashboard();
+                  if (isAutoSynced) showToast('🔄 พบข้อมูลอัปเดตใหม่ — ซิงค์เข้าสู่หน้าจอแล้ว');
+                }
+                resolve();
+              })
+              .withFailureHandler(function(err) {
+                console.error('Server Error:', err);
+                if (!hasLocalCache && !isSilent) {
+                  alert('ไม่สามารถซิงค์ข้อมูลจากระบบฐานข้อมูลได้: ' + (err.message || err));
+                }
+                resolve();
+              })
+              .getAllDashboardData(0, storedCasesSheetId);
+          });
           return;
         }
 
-        // -------------------------------------------------------------
-        // กรณี B: เชื่อมต่อผ่าน API URL (ดึงครบทั้ง 3 รอบ 1-10, 1-20, 1-31 พร้อมกัน)
-        // -------------------------------------------------------------
         const activeApiUrl = dashboardState.apiUrl || DEFAULT_LIVE_API_URL;
         const refreshSuffix = isForcedRefresh ? `&refresh=true&nocache=1&_t=${Date.now()}` : '';
-        if (isForcedRefresh) {
+        if (isForcedRefresh && !isSilent) {
           try {
             localStorage.removeItem(cacheKey);
-            localStorage.removeItem('gm_dash_cache_v11_monthly_live');
+            localStorage.removeItem('gm_dash_cache_v12_monthly_live');
           } catch (e) { /* ignore */ }
         }
         const response0 = await fetch(`${activeApiUrl}?action=api&period=0${refreshSuffix}${casesParam}`);
@@ -4936,7 +5035,6 @@
         const result0 = await response0.json();
         if (result0.status === 'success' && result0.data) {
           let finalData = result0.data;
-          // ตรวจสอบว่า API ส่ง b.periods ครบทั้ง 3 รอบมาแล้วหรือยัง หากยัง (เช่น GAS ยังเป็นเวอร์ชันเดิม) ให้ดึง period=1 และ period=2 พร้อมกันทันที
           const hasNativeAllPeriods = finalData.gmReport &&
             Array.isArray(finalData.gmReport.managers) &&
             finalData.gmReport.managers.some(m => Array.isArray(m.branches) && m.branches.some(b => b.periods && b.periods['1-20'] && b.periods['1-31']));
@@ -4957,21 +5055,28 @@
             }
           }
 
+          if (finalData.dataVersion) {
+            dashboardState.lastKnownDataVersion = finalData.dataVersion;
+          }
           dashboardState.data = sanitizeDashboardData(finalData);
-          localStorage.setItem(cacheKey, JSON.stringify(dashboardState.data));
+          try { localStorage.setItem(cacheKey, JSON.stringify(dashboardState.data)); } catch (e) {}
           renderDashboard();
+          if (isAutoSynced) {
+            showToast('🔄 พบข้อมูลอัปเดตใหม่ — ซิงค์เข้าสู่หน้าจอแล้ว');
+          }
         } else {
           throw new Error(result0.message || 'API Error');
         }
 
       } catch (err) {
         console.error('Fetch Data Error:', err);
-        if (!hasLocalCache) {
+        if (!hasLocalCache && !isSilent) {
           alert(`ไม่สามารถเชื่อมต่อระบบฐานข้อมูลได้: ${err.message}\nกรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ต หรือตรวจสอบการตั้งค่า API Endpoint`);
         }
       } finally {
-        if (refreshIcon) setTimeout(() => refreshIcon.classList.remove('animate-spin'), 400);
-        hideGlobalLoader();
+        dashboardState.isFetchingData = false;
+        if (refreshIcon && !isSilent) setTimeout(() => refreshIcon.classList.remove('animate-spin'), 400);
+        if (!isSilent) hideGlobalLoader();
       }
     }
 
@@ -10867,7 +10972,8 @@
                 const bCount = mObj && Array.isArray(mObj.branches) ? mObj.branches.length : 0;
                 const actMeet = mObj ? (mObj.actualMeetings || 0) : 0;
                 const expMeet = mObj ? (mObj.expectedMeetings || 8) : 8;
-                const pCount = allProblems.filter(p => p.manager === mName).length;
+                const pCount = allProblems.filter(p => p.manager === mName && !p.isClosed && p.status !== 'Closed').length;
+                const pClosed = allProblems.filter(p => p.manager === mName && (p.isClosed || p.status === 'Closed')).length;
                 return `
                   <div onclick="selectManagerPortal('${escapeHtml(mName)}')" class="group cursor-pointer p-4 rounded-xl border border-[#D8DCE1] bg-[#FFFFFF] hover:bg-[#F9FAFB] hover:border-[#9AA7B4] transition flex flex-col justify-between gap-3">
                     <div class="flex items-center justify-between">
@@ -10889,8 +10995,8 @@
                         <span class="font-bold ${actMeet >= expMeet ? 'text-[#264234]' : 'text-[#6F3B2C]'} text-xs">${actMeet}/${expMeet} ครั้ง</span>
                       </div>
                       <div class="bg-[#F9FAFB] p-2 rounded-lg border border-[#EDEFF2]">
-                        <span class="text-[#636E7B] block">ปัญหาในเขต</span>
-                        <span class="font-bold ${pCount > 0 ? 'text-[#692424]' : 'text-[#264234]'} text-xs">${pCount} เคส</span>
+                        <span class="text-[#636E7B] block">ปัญหาคงค้าง</span>
+                        <span class="font-bold ${pCount > 0 ? 'text-[#692424]' : 'text-[#264234]'} text-xs">${pCount} เคส <span class="font-normal text-[#636E7B]">(ปิด ${pClosed})</span></span>
                       </div>
                     </div>
 
@@ -10922,10 +11028,35 @@
       };
 
       const allProblems = (data && data.gmReport && Array.isArray(data.gmReport.problemsList)) ? data.gmReport.problemsList : [];
-      const myProblems = allProblems.filter(p => p.manager === mgrName);
-      const critProbs = myProblems.filter(p => p.urgency === 'Critical').length;
-      const highProbs = myProblems.filter(p => p.urgency === 'High').length;
-      const gmHelpProbs = myProblems.filter(p => p.isNeedGm).length;
+      const myProblemsAll = allProblems.filter(p => p.manager === mgrName);
+      const myActiveProbs = myProblemsAll.filter(p => !p.isClosed && p.status !== 'Closed');
+      const myClosedProbs = myProblemsAll.filter(p => p.isClosed || p.status === 'Closed');
+      const myOverdueProbs = myActiveProbs.filter(p => p.isOverdue);
+      const critProbs = myActiveProbs.filter(p => (p.riskLevel || p.urgency) === 'Critical').length;
+      const highProbs = myActiveProbs.filter(p => (p.riskLevel || p.urgency) === 'High').length;
+      const lowProbs = myActiveProbs.filter(p => (p.riskLevel || p.urgency) === 'Low').length;
+      const gmHelpProbs = myActiveProbs.filter(p => p.isNeedGm).length;
+
+      const myRespEval = myProblemsAll.filter(p => p.responseOnTime !== null && p.responseOnTime !== undefined);
+      const myRespOk = myRespEval.filter(p => p.responseOnTime === true).length;
+      const myRespPct = myRespEval.length > 0 ? `${Math.round((myRespOk / myRespEval.length) * 100)}%` : '-';
+      const myRepEval = myProblemsAll.filter(p => p.reportingOnTime !== null && p.reportingOnTime !== undefined);
+      const myRepOk = myRepEval.filter(p => p.reportingOnTime === true).length;
+      const myRepPct = myRepEval.length > 0 ? `${Math.round((myRepOk / myRepEval.length) * 100)}%` : '-';
+
+      // กรองตาม pill ในหน้า ผจก. (ALL / ACTIVE / OVERDUE / CLOSED) + เรียง Overdue & Active ขึ้นก่อน
+      const mgrProbFilter = dashboardState.mgrPortalProblemFilter || 'ALL';
+      const myProblems = myProblemsAll.filter(p => {
+        if (mgrProbFilter === 'ACTIVE') return !p.isClosed && p.status !== 'Closed';
+        if (mgrProbFilter === 'OVERDUE') return p.isOverdue && !p.isClosed && p.status !== 'Closed';
+        if (mgrProbFilter === 'CLOSED') return p.isClosed || p.status === 'Closed';
+        return true;
+      }).sort((a, b) => {
+        if (a.isClosed !== b.isClosed) return a.isClosed ? 1 : -1;
+        if (a.isOverdue !== b.isOverdue) return a.isOverdue ? -1 : 1;
+        const rOrd = { 'Critical': 0, 'High': 1, 'Low': 2 };
+        return (rOrd[a.riskLevel] ?? 2) - (rOrd[b.riskLevel] ?? 2);
+      });
 
       const branches = Array.isArray(mgrObj.branches) ? mgrObj.branches : [];
       const kpiGreen = branches.filter(b => b.status === 'green').length;
@@ -10940,7 +11071,7 @@
       allMgrLogs.forEach(l => {
         if (l.monthCode) mgrMonthCounts[l.monthCode] = (mgrMonthCounts[l.monthCode] || 0) + 1;
       });
-      const defaultMonths = ['11', '10', '09', '08'];
+      const defaultMonths = ['12', '11', '10', '09', '08'];
       const extraMonths = Object.keys(mgrMonthCounts).filter(k => k && !defaultMonths.includes(k));
       const monthOrder = [...extraMonths, ...defaultMonths].sort((a, b) => Number(b) - Number(a));
       const mgrMonthOptionsHtml = monthOrder.map(mc => {
@@ -11024,18 +11155,23 @@
 
             <div class="bg-[#22262B] rounded-xl p-3.5 border border-[#2E353D]">
               <div class="flex items-center justify-between text-xxs text-[#8A95A0]">
-                <span>⚠️ ปัญหาหน้างานในเขต</span>
-                <span>🔴 ${critProbs} • 🟡 ${highProbs}</span>
+                <span>⚠️ ปัญหาคงค้างในเขต</span>
+                <span>🔴 ${critProbs} 🟡 ${highProbs} 🟢 ${lowProbs}</span>
               </div>
-              <div class="text-xl sm:text-2xl font-black mt-1 text-[#E6EDF3]">${myProblems.length} <span class="text-xs font-medium text-[#8A95A0]">เคส</span></div>
+              <div class="text-xl sm:text-2xl font-black mt-1 text-[#E6EDF3]">
+                ${myActiveProbs.length} <span class="text-xs font-medium text-[#8A95A0]">คงค้าง</span>
+                <span class="text-xs font-bold text-[#91C7A8] ml-1">/ ปิดแล้ว ${myClosedProbs.length}</span>
+              </div>
+              ${myOverdueProbs.length > 0 ? `<div class="text-xxxs text-rose-300 font-bold mt-0.5">⚠️ เลยกำหนดติดตาม ${myOverdueProbs.length} เคส</div>` : ''}
             </div>
 
             <div class="bg-[#22262B] rounded-xl p-3.5 border border-[#2E353D]">
               <div class="flex items-center justify-between text-xxs text-[#8A95A0]">
-                <span>ขอความช่วยเหลือ GM</span>
-                <span>จากทั้งหมด ${myProblems.length} เคส</span>
+                <span>⏱️ SLA ตรงเวลา (Resp / Rep)</span>
+                <span>ขอ GM ช่วย ${gmHelpProbs}</span>
               </div>
-              <div class="text-xl sm:text-2xl font-black mt-1 text-[#D9BEB0]">${gmHelpProbs} <span class="text-xs font-medium text-[#8A95A0]">เคส</span></div>
+              <div class="text-lg sm:text-xl font-black mt-1 text-[#B5C8BC]">${myRespPct} <span class="text-xs font-normal text-[#8A95A0]">/</span> <span class="text-[#B4C6D7]">${myRepPct}</span></div>
+              <div class="text-xxxs text-[#8A95A0] mt-0.5">Response (${myRespOk}/${myRespEval.length}) • Report (${myRepOk}/${myRepEval.length})</div>
             </div>
           </div>
         </div>
@@ -11167,69 +11303,102 @@
 
           </div>
 
-          <!-- RIGHT COLUMN (6 cols): รายการปัญหาหน้างาน & อัปเดตครบทุกฟิลด์ -->
+          <!-- RIGHT COLUMN (6 cols): Problem & Risk Management (10 ช่องหลัก + 5 สถานะ + เส้น Timeline) -->
           <div class="lg:col-span-6">
             <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm space-y-4">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
                 <div class="flex items-center space-x-2.5">
                   <div class="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
-                    <i data-lucide="clipboard-list" class="w-5 h-5"></i>
+                    <i data-lucide="shield-alert" class="w-5 h-5"></i>
                   </div>
                   <div>
-                    <h3 class="font-bold text-slate-900 text-sm sm:text-base">รายการปัญหาหน้างาน & การแก้ไข (${myProblems.length} เคส)</h3>
-                    <p class="text-xxs text-slate-500">ชีท: ${escapeHtml(mgrName)} - Problem List • คลิก "แก้ไขข้อมูล" เพื่ออัปเดตรายละเอียดหรือแนวทางแก้ไข</p>
+                    <h3 class="font-bold text-slate-900 text-sm sm:text-base">Problem & Risk Management (${myProblems.length}/${myProblemsAll.length} เคส)</h3>
+                    <p class="text-xxs text-slate-500">ชีท: ${escapeHtml(mgrName)} - Problem List • อัปเดตบน Case ID เดิม & บันทึกเวลาอัตโนมัติ</p>
                   </div>
                 </div>
-                <button type="button" onclick="openProblemInputModal('${escapeHtml(mgrName)}')" class="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 shadow-sm self-start sm:self-auto active:scale-95">
+                <button type="button" onclick="openProblemInputModal('${escapeHtml(mgrName)}')" class="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 shadow-sm self-start sm:self-auto active:scale-95">
                   <i data-lucide="plus-circle" class="w-4 h-4"></i>
-                  <span>แจ้งปัญหาใหม่</span>
+                  <span>แจ้งปัญหาใหม่ (10 ช่อง)</span>
                 </button>
+              </div>
+
+              <!-- Quick Filter Pills สำหรับ ผจก. -->
+              <div class="flex flex-wrap items-center gap-1.5 text-xxs">
+                <button type="button" onclick="setMgrPortalProblemFilter('ALL')" class="px-2.5 py-1 rounded-full font-bold border transition ${mgrProbFilter === 'ALL' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'}">ทั้งหมด (${myProblemsAll.length})</button>
+                <button type="button" onclick="setMgrPortalProblemFilter('ACTIVE')" class="px-2.5 py-1 rounded-full font-bold border transition ${mgrProbFilter === 'ACTIVE' ? 'bg-blue-600 text-white border-blue-600' : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'}">คงค้าง (${myActiveProbs.length})</button>
+                <button type="button" onclick="setMgrPortalProblemFilter('OVERDUE')" class="px-2.5 py-1 rounded-full font-bold border transition ${mgrProbFilter === 'OVERDUE' ? 'bg-rose-600 text-white border-rose-600' : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'}">⚠️ เลยกำหนด (${myOverdueProbs.length})</button>
+                <button type="button" onclick="setMgrPortalProblemFilter('CLOSED')" class="px-2.5 py-1 rounded-full font-bold border transition ${mgrProbFilter === 'CLOSED' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'}">✅ Closed (${myClosedProbs.length})</button>
               </div>
 
               ${myProblems.length > 0 ? `
                 <div class="space-y-3 max-h-[820px] overflow-y-auto custom-scrollbar pr-1">
                   ${myProblems.map(p => {
-                    let urgCls = 'bg-emerald-100 text-emerald-800';
-                    let urgLabel = '🟢 ทั่วไป';
-                    if (p.urgency === 'Critical') { urgCls = 'bg-rose-100 text-rose-800'; urgLabel = '🔴 Critical'; }
-                    else if (p.urgency === 'High') { urgCls = 'bg-amber-100 text-amber-800'; urgLabel = '🟡 High'; }
-                    else if (p.urgency === 'Overdue') { urgCls = 'bg-purple-100 text-purple-800'; urgLabel = '🟣 Overdue'; }
-
-                    const stCls = p.status === 'ปิดแล้ว'
-                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                      : (p.status === 'กำลังดำเนินการ' ? 'bg-blue-100 text-blue-800 border-blue-200' : 'bg-amber-100 text-amber-800 border-amber-200');
+                    const rMeta = getRiskBadgeMeta(p.riskLevel || p.urgency);
+                    const sMeta = getStatusBadgeMeta(p.status);
+                    const respBadge = p.responseOnTime === true
+                      ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-xxxs font-bold">✅ Resp ${formatMinutesTh(p.responseMinutes)}</span>`
+                      : (p.responseOnTime === false ? `<span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-xxxs font-bold">⚠️ Resp ${formatMinutesTh(p.responseMinutes)}</span>` : '');
+                    const repBadge = p.reportingExempt
+                      ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-xxxs">Rep: ไม่ต้องแจ้ง</span>`
+                      : (p.reportingOnTime === true
+                        ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-xxxs font-bold">✅ Rep ${formatMinutesTh(p.reportingMinutes)}</span>`
+                        : (p.reportingOnTime === false ? `<span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-xxxs font-bold">⚠️ Rep ${formatMinutesTh(p.reportingMinutes)}</span>` : ''));
 
                     return `
-                      <div class="p-4 rounded-2xl border border-slate-200 hover:border-indigo-300 bg-slate-50/60 hover:bg-white transition space-y-3">
+                      <div class="p-4 rounded-2xl border ${p.isOverdue && !p.isClosed ? 'border-rose-300 bg-rose-50/20' : 'border-slate-200 bg-slate-50/60'} hover:border-indigo-300 hover:bg-white transition space-y-2.5 ${p.isClosed ? 'opacity-80' : ''}">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                           <div class="flex flex-wrap items-center gap-1.5">
                             <span class="font-mono font-bold text-xs px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">${escapeHtml(p.code)}</span>
                             <span class="font-bold text-xs sm:text-sm text-slate-900">🏢 ${escapeHtml(p.branch)}</span>
-                            <span class="text-xxs px-2 py-0.5 rounded bg-slate-200/80 text-slate-700 font-semibold">${escapeHtml(p.category)}</span>
-                            <span class="px-2 py-0.5 rounded-full text-xxs font-bold ${urgCls}">${urgLabel}</span>
-                            <span class="px-2 py-0.5 rounded-full text-xxs font-bold border ${stCls}">${escapeHtml(p.status)}</span>
+                            <span class="px-2 py-0.5 rounded-full text-xxs font-bold border ${rMeta.cls}">${rMeta.label}</span>
+                            <span class="px-2 py-0.5 rounded-full text-xxs font-bold border ${sMeta.cls}">${sMeta.label}</span>
+                            ${p.isOverdue && !p.isClosed ? `<span class="px-2 py-0.5 rounded-full text-xxxs font-black bg-rose-100 text-rose-700 border border-rose-300">⚠️ เลยกำหนด${p.overdueDays > 0 ? ` ${p.overdueDays} วัน` : ''}</span>` : ''}
                           </div>
                           <button type="button" onclick="openUpdateProblemModal('${escapeHtml(p.code)}')" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition flex items-center gap-1 shadow-sm active:scale-95">
                             <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
-                            <span>แก้ไขข้อมูล</span>
+                            <span>อัปเดตเคส</span>
                           </button>
                         </div>
 
                         <div>
                           <h4 class="font-bold text-slate-900 text-sm">${escapeHtml(p.subject)}</h4>
-                          ${p.isNeedGm ? `<span class="inline-block mt-1 text-xxs font-bold px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">🚨 การขอ GM ช่วย: ${escapeHtml(p.needsGmHelp)}</span>` : ''}
+                          <div class="flex flex-wrap items-center gap-1.5 mt-1 text-xxxs text-slate-600">
+                            <span>👤 ผู้รับผิดชอบ: <strong>${escapeHtml(p.responsible || `ผจก. ${mgrName}`)}</strong></span>
+                            ${p.followUpDate && !p.isClosed ? `<span>• 📅 ติดตาม: <strong class="font-mono">${escapeHtml(formatDateTimeDisplayTh(p.followUpDate))}</strong></span>` : ''}
+                            ${respBadge} ${repBadge}
+                            ${p.isNeedGm ? `<span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold">🚨 ${escapeHtml(p.needsGmHelp)}</span>` : ''}
+                          </div>
                         </div>
 
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
-                          <div class="p-3 rounded-xl bg-blue-50/70 border border-blue-200/70">
-                            <span class="text-xxs font-bold text-blue-800 block mb-1">📄 รายละเอียดปัญหา:</span>
-                            <p class="text-slate-800 font-medium whitespace-pre-line leading-relaxed">${escapeHtml(p.problemDetail || '-')}</p>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                          <div class="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200/70">
+                            <span class="text-xxxs font-bold text-blue-800 block mb-0.5">📄 รายละเอียดปัญหา:</span>
+                            <p class="text-slate-800 text-xs whitespace-pre-line leading-relaxed">${escapeHtml(p.problemDetail || '-')}</p>
                           </div>
-                          <div class="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/70">
-                            <span class="text-xxs font-bold text-emerald-800 block mb-1">🛠 แนวทางการแก้ไขปัญหา:</span>
-                            <p class="text-emerald-950 font-medium whitespace-pre-line leading-relaxed">${escapeHtml(p.initialFix || '-')}</p>
+                          <div class="p-2.5 rounded-xl bg-sky-50/70 border border-sky-200/70">
+                            <span class="text-xxxs font-bold text-sky-800 block mb-0.5">🛠 การดำเนินการเบื้องต้น:</span>
+                            <p class="text-slate-800 text-xs whitespace-pre-line leading-relaxed">${escapeHtml(p.initialFix || '-')}</p>
                           </div>
                         </div>
+
+                        ${(p.followUpPlan || p.closeEvidence) ? `
+                          <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                            ${p.followUpPlan ? `<div class="p-2.5 rounded-xl bg-orange-50/60 border border-orange-200/70"><span class="text-xxxs font-bold text-orange-800 block mb-0.5">⏳ แผนติดตาม / เหตุผลที่รอ:</span><p class="text-orange-950 text-xs whitespace-pre-line">${escapeHtml(p.followUpPlan)}</p></div>` : ''}
+                            ${p.closeEvidence ? `<div class="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/70"><span class="text-xxxs font-bold text-emerald-800 block mb-0.5">✅ ผลปิดเคสและหลักฐาน:</span><p class="text-emerald-950 text-xs whitespace-pre-line">${escapeHtml(p.closeEvidence)}</p></div>` : ''}
+                          </div>
+                        ` : ''}
+
+                        <!-- เส้น Timeline ย่อ/ขยายในหน้า ผจก. -->
+                        <details class="bg-white rounded-xl border border-slate-200/80 px-3 py-2">
+                          <summary class="cursor-pointer text-xxs font-bold text-indigo-700 select-none flex items-center justify-between">
+                            <span>📍 ดูเส้น Timeline & ประวัติเวลาอัตโนมัติ</span>
+                            <span class="text-xxxs text-slate-400 font-normal">ส่งระบบ: ${escapeHtml(formatDateTimeDisplayTh(p.submittedAt || p.reportDate))}</span>
+                          </summary>
+                          <div class="mt-2 pt-2 border-t border-slate-100">
+                            ${buildVerticalTimelineHtml(p)}
+                            ${Array.isArray(p.timelineLogs) && p.timelineLogs.length > 0 ? `<div class="mt-2 pt-1.5 border-t border-slate-100 flex flex-wrap gap-1 text-xxxs text-slate-500">${p.timelineLogs.map(l => `<span class="px-1.5 py-0.5 rounded bg-slate-100 font-mono">${escapeHtml(l)}</span>`).join('→')}</div>` : ''}
+                          </div>
+                        </details>
                       </div>
                     `;
                   }).join('')}
@@ -11237,8 +11406,8 @@
               ` : `
                 <div class="py-12 text-center text-slate-400 space-y-2">
                   <i data-lucide="check-circle-2" class="w-10 h-10 mx-auto text-emerald-400"></i>
-                  <p class="text-sm font-bold text-slate-600">ไม่มีรายการปัญหาคงค้างในเขตของ ผจก.${escapeHtml(mgrName)}</p>
-                  <p class="text-xs text-slate-400">หากพบปัญหาหน้างาน สามารถกดปุ่ม "แจ้งปัญหาใหม่" ด้านบนเพื่อบันทึกลง Google Sheets ได้ทันที</p>
+                  <p class="text-sm font-bold text-slate-600">ไม่พบรายการปัญหาตามตัวกรองที่เลือกในเขตของ ผจก.${escapeHtml(mgrName)}</p>
+                  <p class="text-xs text-slate-400">สามารถกดปุ่ม "แจ้งปัญหาใหม่" ด้านบนเพื่อบันทึกลง Google Sheets ได้ทันที</p>
                 </div>
               `}
             </div>
@@ -11248,6 +11417,11 @@
       `;
 
       lucide.createIcons();
+    }
+
+    function setMgrPortalProblemFilter(filterKey) {
+      dashboardState.mgrPortalProblemFilter = filterKey || 'ALL';
+      renderManagerPortal();
     }
 
     // -------------------------------------------------------------------------
@@ -11399,7 +11573,8 @@
           showToast(`✅ ${res.message || 'บันทึกการประชุมสำเร็จ!'}`);
           closeMeetingInputModal();
           clearLocalDashboardCache();
-          await fetchDashboardData(true);
+          broadcastLocalSyncPing();
+          await fetchDashboardData(true, { silent: true });
         } else {
           showToast(`❌ ${res?.message || 'เกิดข้อผิดพลาดในการบันทึกการประชุม'}`);
         }
@@ -11608,7 +11783,8 @@
           showToast(`✅ ${res.message || 'บันทึก Problem Report สำเร็จ!'}`);
           closeProblemInputModal();
           clearLocalDashboardCache();
-          await fetchDashboardData(true);
+          broadcastLocalSyncPing();
+          await fetchDashboardData(true, { silent: true });
         } else {
           showToast(`❌ ${res?.message || 'เกิดข้อผิดพลาดในการแจ้งปัญหา'}`);
         }
@@ -11821,7 +11997,8 @@
             renderProblemDetail(dashboardState.selectedProblemCode);
           }
           clearLocalDashboardCache();
-          await fetchDashboardData(true);
+          broadcastLocalSyncPing();
+          await fetchDashboardData(true, { silent: true });
         } else {
           showToast(`❌ ${res?.message || 'เกิดข้อผิดพลาดในการอัปเดตข้อมูล'}`);
         }
@@ -11974,7 +12151,8 @@
           showToast(`✅ ${res.message || 'แก้ไขบันทึกการประชุมสำเร็จ!'}`);
           closeUpdateMeetingModal();
           clearLocalDashboardCache();
-          await fetchDashboardData(true);
+          broadcastLocalSyncPing();
+          await fetchDashboardData(true, { silent: true });
         } else {
           showToast(`❌ ${res?.message || 'เกิดข้อผิดพลาดในการแก้ไขบันทึกการประชุม'}`);
         }
@@ -13291,6 +13469,7 @@
       }
 
       fetchDashboardData();
+      startSmartAutoSync();
     });
   </script>
 </div><!-- END mainAppWrapper -->

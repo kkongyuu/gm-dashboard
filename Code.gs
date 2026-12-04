@@ -83,6 +83,12 @@ function doGet(e) {
     return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
   }
 
+  // 1.0.4 เช็กเวอร์ชันข้อมูลแบบเบา (Smart Change-Detection Auto-Sync: รีเฟรชเฉพาะเมื่อข้อมูลเปลี่ยนจริง!)
+  if (action === 'checkVersion' || action === 'getDataVersion') {
+    const verInfo = getDashboardDataVersion(params.force === 'true');
+    return ContentService.createTextOutput(JSON.stringify(verInfo)).setMimeType(ContentService.MimeType.JSON);
+  }
+
   // 1.1 ขอข้อมูลเป็น JSON API (สำหรับเว็บเบราว์เซอร์ / Frontend)
   if (action === 'api' || action === 'getData' || params.format === 'json') {
     try {
@@ -182,6 +188,83 @@ const MANAGER_PINS = {
   "gm": "9999"
 };
 
+function bumpDashboardDataVersion() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const ver = String(Date.now());
+    props.setProperty('GM_DATA_VERSION', ver);
+    const cache = CacheService.getScriptCache();
+    cache.remove('gm_dash_version_sig_v1');
+    return ver;
+  } catch (e) {
+    return String(Date.now());
+  }
+}
+
+function getDashboardDataVersion(forceScan) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const propVer = props.getProperty('GM_DATA_VERSION') || '0';
+    const cache = CacheService.getScriptCache();
+    const cacheKey = 'gm_dash_version_sig_v1';
+
+    if (!forceScan) {
+      const cachedSig = cache.get(cacheKey);
+      if (cachedSig) {
+        return {
+          status: 'success',
+          version: `${propVer}|${cachedSig}`,
+          propVersion: propVer,
+          cached: true
+        };
+      }
+    }
+
+    // สร้างลายนิ้วมือ (Fingerprint) แบบเร็วมากจากชีท Problem List และ Meeting ทั้ง 12 ชุด เพื่อจับได้ทั้งการแก้จากเว็บและการแก้ตรงใน Google Sheets
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const sheets = ss.getSheets();
+    const parts = [];
+    for (let i = 0; i < sheets.length; i++) {
+      const sh = sheets[i];
+      const name = sh.getName();
+      if (name.indexOf('Problem List') !== -1 || name.indexOf('Meeting') !== -1) {
+        const lr = sh.getLastRow();
+        const lc = sh.getLastColumn();
+        if (lr >= 2) {
+          const vals = sh.getRange(2, 1, Math.min(lr - 1, 150), Math.min(lc, 19)).getValues();
+          let nonEmpty = 0;
+          let checksum = 0;
+          for (let r = 0; r < vals.length; r++) {
+            const row = vals[r];
+            const keyStr = `${row[1] || ''}|${row[2] || ''}|${row[4] || ''}|${row[6] || ''}|${row[10] || ''}|${row[15] || ''}|${row[18] || ''}`;
+            if (keyStr.length > 6) {
+              nonEmpty++;
+              for (let c = 0; c < keyStr.length; c++) {
+                checksum = ((checksum * 31) + keyStr.charCodeAt(c)) % 2147483647;
+              }
+            }
+          }
+          parts.push(`${i}:${nonEmpty}:${checksum}`);
+        } else {
+          parts.push(`${i}:0:0`);
+        }
+      }
+    }
+
+    const sheetSig = parts.join(',');
+    cache.put(cacheKey, sheetSig, 12); // แคช 12 วินาที (ถูกล้างทันทีเมื่อมีการบันทึกผ่านเว็บ)
+
+    return {
+      status: 'success',
+      version: `${propVer}|${sheetSig}`,
+      propVersion: propVer,
+      cached: false
+    };
+  } catch (e) {
+    return { status: 'error', message: e.message || String(e), version: 'err' };
+  }
+}
+
 function clearDashboardCaches() {
   try {
     const cache = CacheService.getScriptCache();
@@ -193,6 +276,7 @@ function clearDashboardCaches() {
       cache.remove('gm_dash_cache_v2_p' + p);
       cache.remove('gm_dash_cache_p' + p);
     }
+    bumpDashboardDataVersion();
   } catch (e) {
     console.warn('Cache clear error:', e);
   }
@@ -1127,6 +1211,18 @@ function handleManagerAction(action, params) {
       if (!subject && !branch) {
         return { status: 'error', message: 'กรุณาระบุสาขาและรายละเอียดปัญหา' };
       }
+      if (!identifiedAt) {
+        return { status: 'error', message: 'กรุณาระบุวัน/เวลาที่รับรู้ปัญหาจริง (ห้ามเว้นว่างสำหรับเคสใหม่)' };
+      }
+      if (status !== 'Open' && !actionStartedAt) {
+        return { status: 'error', message: 'กรุณาระบุเวลาเริ่มจัดการจริง (หรือเลือกสถานะ Open หากยังไม่ได้เริ่มดำเนินการ)' };
+      }
+      if (status === 'Pending' && (!responsible || (!followUpPlan && !followUpDate))) {
+        return { status: 'error', message: 'สถานะ Pending ต้องระบุ ผู้รับผิดชอบ และ เหตุผลที่รอ / กำหนดติดตามให้ชัดเจน' };
+      }
+      if (status === 'Closed' && !closeEvidence) {
+        return { status: 'error', message: 'สถานะ Closed ต้องระบุผลสุดท้ายและหลักฐานการตรวจสอบก่อนปิดเคส' };
+      }
 
       const now = new Date();
       const tz = 'Asia/Bangkok';
@@ -1278,6 +1374,7 @@ function handleManagerAction(action, params) {
       const shortStamp = Utilities.formatDate(now, tz, 'dd/MM HH:mm');
       let resolvedCaseId = targetCaseId;
       let finalTimelineLogs = [];
+      let validationErrorMsg = '';
 
       function applyProblemUpdateOnSheet(sheet) {
         if (!sheet) return -1;
@@ -1328,6 +1425,21 @@ function handleManagerAction(action, params) {
 
         if (matched !== -1) {
           const existingRow = pData[matched - 1] || [];
+          const finalStatusCheck = normalizedStatus || normalizeProblemStatus(existingRow.length > 4 ? existingRow[4] : '');
+          const finalRespCheck = params.responsible !== undefined ? String(params.responsible).trim() : (existingRow.length > 9 ? String(existingRow[9] || '').trim() : '');
+          const finalPlanCheck = params.followUpPlan !== undefined ? String(params.followUpPlan).trim() : (existingRow.length > 14 ? String(existingRow[14] || '').trim() : '');
+          const finalDueCheck = params.followUpDate !== undefined ? String(params.followUpDate).trim() : (existingRow.length > 15 ? String(existingRow[15] || '').trim() : '');
+          const finalCloseEvCheck = params.closeEvidence !== undefined ? String(params.closeEvidence).trim() : (existingRow.length > 16 ? String(existingRow[16] || '').trim() : '');
+
+          if (finalStatusCheck === 'Pending' && (!finalRespCheck || (!finalPlanCheck && !finalDueCheck))) {
+            validationErrorMsg = 'สถานะ Pending ต้องระบุ ผู้รับผิดชอบ และ เหตุผลที่รอ / กำหนดติดตามให้ชัดเจน';
+            return -2;
+          }
+          if (finalStatusCheck === 'Closed' && !finalCloseEvCheck) {
+            validationErrorMsg = 'สถานะ Closed ต้องระบุผลสุดท้ายและหลักฐานการตรวจสอบก่อนปิดเคส';
+            return -2;
+          }
+
           const existingCaseId = existingRow.length > 10 ? String(existingRow[10] || '').trim() : '';
           if (!existingCaseId) {
             resolvedCaseId = (resolvedCaseId && resolvedCaseId.indexOf('PR-') === 0)
@@ -1377,6 +1489,9 @@ function handleManagerAction(action, params) {
       }
 
       const matchedRow = applyProblemUpdateOnSheet(pSheet);
+      if (matchedRow === -2 && validationErrorMsg) {
+        return { status: 'error', message: validationErrorMsg };
+      }
       let matchedMainRow = -1;
       try {
         const mainPSheet = findMainOutputSheet(manager, 'Problem List');
@@ -1627,7 +1742,10 @@ function getAllDashboardData(forcedPeriodIndex, customCasesSheetId) {
   // ดึงข้อมูลวิเคราะห์เคส บอท & ภาพรวมเดือนนี้ (เคสใหม่ & เคสเก่า) - ค้นหาแบบหลายแหล่งอัตโนมัติ
   const casesData = getCasesDashboardDataFast(null, customCasesSheetId);
 
+  const verInfo = getDashboardDataVersion(false);
+
   return {
+    dataVersion: verInfo && verInfo.version ? verInfo.version : String(Date.now()),
     periodInfo: {
       index: periodInfo.index,
       title: periodInfo.title,
