@@ -1635,13 +1635,25 @@
           </div>
         </div>
 
-        <!-- 5-Step Process Progress Bar -->
-        <div class="px-4 sm:px-6 py-3.5 bg-slate-50/90 border-b border-slate-200">
-          <div class="flex items-center justify-between mb-2">
-            <span class="text-xxs font-bold text-slate-600 uppercase tracking-wider">กระบวนการจัดการปัญหา 5 ขั้นตอน</span>
-            <span class="text-xxs font-semibold text-slate-500" id="detailSubmittedAtText">ส่งรายงาน: -</span>
+        <!-- Visual Connected Problem Timeline (เส้น Timeline 5 ขั้นตอนพร้อมระยะเวลาระหว่างจุด + ประวัติเวลาอัตโนมัติ) -->
+        <div class="px-4 sm:px-6 py-4 bg-gradient-to-b from-slate-50 to-white border-b border-slate-200 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center space-x-2">
+              <i data-lucide="git-commit-horizontal" class="w-4 h-4 text-blue-600"></i>
+              <span class="text-xs font-black text-slate-800 tracking-wide">เส้น Timeline การจัดการปัญหา (5 ขั้นตอน & ตัวชี้วัดเวลา)</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 text-xxs">
+              <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold border border-slate-200" id="detailSubmittedAtText">ส่งรายงานอัตโนมัติ: -</span>
+            </div>
           </div>
-          <div class="grid grid-cols-5 gap-1.5 sm:gap-2" id="detailWorkflowStepper">
+
+          <!-- Horizontal Connected Timeline Track (Desktop) / Vertical Rail (Mobile) -->
+          <div id="detailWorkflowStepper" class="pt-1">
+            <!-- Populated via renderVisualProblemTimeline() -->
+          </div>
+
+          <!-- Auto-Recorded System Timestamp History Strip -->
+          <div id="detailAutoLogStrip" class="hidden pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5 text-xxxs text-slate-600">
             <!-- Populated via JS -->
           </div>
         </div>
@@ -2873,6 +2885,11 @@
       </div>
 
       <form id="problemForm" onsubmit="event.preventDefault(); submitProblemForm();" class="mt-4 space-y-3.5">
+        <div class="px-3 py-2 rounded-xl bg-sky-50 border border-sky-200 text-xxs text-sky-900 font-medium flex items-center space-x-2">
+          <i data-lucide="clock" class="w-3.5 h-3.5 text-sky-600 flex-shrink-0"></i>
+          <span>ระบบบันทึก <strong>วันเวลาส่งรายงานและประวัติการอัปเดตอัตโนมัติ</strong> — ช่องเวลารับรู้ / เริ่มจัดการ / แจ้งผู้บริหาร กรุณากรอกตามเวลาจริงเท่านั้น</span>
+        </div>
+
         <!-- แถว 1: (1) สาขา & (2) วันที่/เวลาที่รับรู้ปัญหา -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -2882,7 +2899,7 @@
             </select>
           </div>
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">2. วันที่/เวลาที่รับรู้ปัญหา <span class="text-red-500">*</span></label>
+            <label class="block text-xs font-bold text-slate-700 mb-1">2. วันที่/เวลาที่รับรู้ปัญหาจริง <span class="text-red-500">*</span></label>
             <input type="datetime-local" id="problemIdentifiedAtInput" required class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none">
           </div>
         </div>
@@ -2939,9 +2956,9 @@
         <!-- แถว 4: (5) เวลาเริ่มจัดการ & (7) เวลาแจ้งผู้บริหาร -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">5. เวลาเริ่มจัดการ (Response Time) <span class="text-red-500">*</span></label>
-            <input type="datetime-local" id="problemActionStartedAtInput" required class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 outline-none">
-            <span class="text-xxxs text-slate-400">เริ่มลงมือดำเนินการ/ควบคุมเหตุ (ไม่ต้องรอแก้จบ)</span>
+            <label class="block text-xs font-bold text-slate-700 mb-1">5. เวลาเริ่มจัดการจริง (Response Time) <span id="addActionTimeReqMark" class="text-red-500">*</span></label>
+            <input type="datetime-local" id="problemActionStartedAtInput" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 outline-none">
+            <span class="text-xxxs text-slate-400">กรอกเวลาที่ลงมือจัดการจริง (หากสถานะเป็น Open ยังไม่เริ่ม เว้นว่างไว้ได้)</span>
           </div>
           <div>
             <div class="flex items-center justify-between mb-1">
@@ -3810,6 +3827,12 @@
       return parseClientDateOnly(s);
     }
 
+    function hasClockTimeClient(rawVal) {
+      if (!rawVal) return false;
+      const s = String(rawVal).trim();
+      return /\d{1,2}[:.]\d{2}/.test(s);
+    }
+
     function evaluateProblemSlaClient(p) {
       const riskLevel = p.riskLevel || p.urgency || 'Low';
       const status = p.status || 'Open';
@@ -3819,12 +3842,17 @@
       const reportingExempt = repStr.includes('ไม่ต้องรายงาน') || repStr.toLowerCase() === 'n/a';
       const reportedDt = reportingExempt ? null : parseClientDateTime(repStr, identifiedDt);
 
+      const hasIdTime = hasClockTimeClient(p.identifiedAt);
+      const hasActionTime = hasClockTimeClient(p.actionStartedAt);
+      const hasReportTime = hasClockTimeClient(repStr);
+
       const responseThresholdMin = riskLevel === 'Critical' ? 15 : (riskLevel === 'High' ? 30 : 240);
       const reportingThresholdMin = riskLevel === 'Critical' ? 30 : (riskLevel === 'High' ? 120 : 1440);
 
-      let responseMinutes = (p.responseMinutes !== undefined && p.responseMinutes !== null) ? p.responseMinutes : null;
-      let responseOnTime = (p.responseOnTime !== undefined && p.responseOnTime !== null) ? p.responseOnTime : null;
-      if (identifiedDt && actionDt) {
+      // คำนวณ SLA เฉพาะเคสที่มีเวลาจริง (HH:mm) เท่านั้น ไม่เอาวันที่ย้อนหลัง (date-only) มาหลอกคะแนน On-Time
+      let responseMinutes = null;
+      let responseOnTime = null;
+      if (hasIdTime && hasActionTime && identifiedDt && actionDt) {
         const diff = Math.round((actionDt.getTime() - identifiedDt.getTime()) / 60000);
         if (diff >= 0 && diff <= 43200) {
           responseMinutes = diff;
@@ -3832,9 +3860,9 @@
         }
       }
 
-      let reportingMinutes = (p.reportingMinutes !== undefined && p.reportingMinutes !== null) ? p.reportingMinutes : null;
-      let reportingOnTime = (p.reportingOnTime !== undefined && p.reportingOnTime !== null) ? p.reportingOnTime : null;
-      if (!reportingExempt && identifiedDt && reportedDt) {
+      let reportingMinutes = null;
+      let reportingOnTime = null;
+      if (!reportingExempt && hasIdTime && hasReportTime && identifiedDt && reportedDt) {
         const diff = Math.round((reportedDt.getTime() - identifiedDt.getTime()) / 60000);
         if (diff >= 0 && diff <= 43200) {
           reportingMinutes = diff;
@@ -4555,7 +4583,8 @@
               closeEvidence: pa.closeEvidence || '',
               submittedAt: pa.submittedAt || '',
               updatedAt: pa.updatedAt || '',
-              agmAudit: pa.agmAudit || ''
+              agmAudit: pa.agmAudit || '',
+              timelineLogs: Array.isArray(pa.timelineLogs) ? pa.timelineLogs : []
             });
           }
         });
@@ -4588,6 +4617,7 @@
               if (pu.closeEvidence !== undefined) p.closeEvidence = pu.closeEvidence;
               if (pu.agmAudit !== undefined) p.agmAudit = pu.agmAudit;
               if (pu.updatedAt) p.updatedAt = pu.updatedAt;
+              if (Array.isArray(pu.timelineLogs) && pu.timelineLogs.length > 0) p.timelineLogs = pu.timelineLogs;
               if (pu.status) p.status = pu.status;
               if (pu.riskLevel || pu.urgency) {
                 p.urgency = pu.riskLevel || pu.urgency;
@@ -5982,12 +6012,12 @@
             ${item.isOverdue && !item.isClosed ? `<div class="p-2 rounded-xl bg-rose-50 border border-rose-200 text-xxs font-bold text-rose-700">⚠️ เคสนี้เลยกำหนดติดตาม${item.overdueDays > 0 ? `มาแล้ว ${item.overdueDays} วัน` : ''}</div>` : ''}
           </div>
 
-          <div class="bg-sky-50/70 rounded-2xl p-4 border border-sky-200 space-y-1.5 text-xs">
-            <div class="font-bold text-sky-900">⏱️ ตัวชี้วัด “ตรงเวลา” (แยก 2 เรื่อง)</div>
-            <div class="flex justify-between"><span>รับรู้ปัญหา:</span><span class="font-mono font-bold">${escapeHtml(formatDateTimeDisplayTh(item.identifiedAt || item.reportDate))}</span></div>
-            <div class="flex justify-between"><span>Response (เริ่มจัดการ):</span><span class="font-bold">${respText}</span></div>
-            <div class="flex justify-between"><span>Reporting (แจ้งผู้บริหาร):</span><span class="font-bold">${repText}</span></div>
-            <div class="flex justify-between"><span>กำหนดติดตาม:</span><span class="font-mono font-bold">${escapeHtml(formatDateTimeDisplayTh(item.followUpDate))}</span></div>
+          <div class="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-2">
+            <div class="text-xs font-black text-slate-800 flex items-center justify-between">
+              <span>📍 เส้น Timeline ปัญหา (5 ขั้นตอน)</span>
+              <span class="text-xxxs text-slate-500 font-normal">ส่งอัตโนมัติ: ${escapeHtml(formatDateTimeDisplayTh(item.submittedAt || item.reportDate))}</span>
+            </div>
+            ${buildVerticalTimelineHtml(item)}
           </div>
 
           <div class="bg-white rounded-2xl p-4 border border-slate-200 space-y-2">
@@ -6041,6 +6071,171 @@
       return '🟢 ต่ำ: ผลกระทบน้อย จัดการในสาขาได้ → แจ้งภายใน 24 ชม. หากเป็นเรื่องที่ต้องรายงาน';
     }
 
+    function buildProblemTimelineNodes(item) {
+      const idHasReal = Boolean(item.identifiedAt);
+      const idHasClock = hasClockTimeClient(item.identifiedAt);
+      const actHasReal = Boolean(item.actionStartedAt);
+      const actHasClock = hasClockTimeClient(item.actionStartedAt);
+      const repHasReal = Boolean(item.reportedToExecAt);
+      const repExempt = Boolean(item.reportingExempt);
+      const repHasClock = hasClockTimeClient(item.reportedToExecAt);
+      const subHasReal = Boolean(item.submittedAt);
+      const hasFollow = Boolean(item.followUpDate || item.followUpPlan);
+      const isOverdue = Boolean(item.isOverdue && !item.isClosed);
+
+      // Delta badges ระหว่างจุดบนเส้น Timeline
+      let delta12 = null;
+      if (item.responseOnTime === true) {
+        delta12 = { text: `+${formatMinutesTh(item.responseMinutes)} ✅`, cls: 'bg-emerald-100 text-emerald-800 border-emerald-300', lineCls: 'bg-emerald-500' };
+      } else if (item.responseOnTime === false) {
+        delta12 = { text: `+${formatMinutesTh(item.responseMinutes)} ⚠️`, cls: 'bg-rose-100 text-rose-800 border-rose-300', lineCls: 'bg-rose-400' };
+      } else if (idHasReal && actHasReal && (!idHasClock || !actHasClock)) {
+        delta12 = { text: 'วันเริ่มเดิม', cls: 'bg-slate-100 text-slate-600 border-slate-200', lineCls: 'bg-sky-400' };
+      } else {
+        delta12 = { text: actHasReal ? 'เริ่มแล้ว' : 'รอเริ่ม', cls: 'bg-slate-50 text-slate-400 border-slate-200', lineCls: actHasReal ? 'bg-sky-400' : 'bg-slate-200' };
+      }
+
+      let delta23 = null;
+      if (repExempt) {
+        delta23 = { text: 'ไม่ต้องแจ้ง', cls: 'bg-slate-100 text-slate-500 border-slate-200', lineCls: 'bg-slate-300' };
+      } else if (item.reportingOnTime === true) {
+        delta23 = { text: `+${formatMinutesTh(item.reportingMinutes)} ✅`, cls: 'bg-indigo-100 text-indigo-800 border-indigo-300', lineCls: 'bg-indigo-500' };
+      } else if (item.reportingOnTime === false) {
+        delta23 = { text: `+${formatMinutesTh(item.reportingMinutes)} ⚠️`, cls: 'bg-rose-100 text-rose-800 border-rose-300', lineCls: 'bg-rose-400' };
+      } else if (idHasReal && repHasReal && (!idHasClock || !repHasClock)) {
+        delta23 = { text: 'วันเริ่มเดิม', cls: 'bg-slate-100 text-slate-600 border-slate-200', lineCls: 'bg-indigo-400' };
+      } else {
+        delta23 = { text: repHasReal ? 'แจ้งแล้ว' : 'รอแจ้ง', cls: 'bg-slate-50 text-slate-400 border-slate-200', lineCls: repHasReal ? 'bg-indigo-400' : 'bg-slate-200' };
+      }
+
+      const delta34 = {
+        text: isOverdue ? `เลย ${item.overdueDays || ''} วัน` : (hasFollow ? 'ติดตาม' : 'ส่งระบบ'),
+        cls: isOverdue ? 'bg-rose-100 text-rose-800 border-rose-300' : 'bg-slate-100 text-slate-600 border-slate-200',
+        lineCls: isOverdue ? 'bg-rose-400' : ((subHasReal || hasFollow) ? 'bg-amber-400' : 'bg-slate-200')
+      };
+
+      const delta45 = {
+        text: item.isClosed ? 'จบจริง ✅' : (item.status === 'Resolved' ? 'รอตรวจผล' : 'กำลังดูแล'),
+        cls: item.isClosed ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-slate-50 text-slate-500 border-slate-200',
+        lineCls: item.isClosed ? 'bg-emerald-500' : (item.status === 'Resolved' ? 'bg-teal-400' : 'bg-slate-200')
+      };
+
+      return {
+        nodes: [
+          {
+            step: '1',
+            title: 'รับรู้ปัญหา',
+            sub: 'Identify',
+            time: idHasReal ? formatDateTimeDisplayTh(item.identifiedAt) : (item.reportDate ? formatDateTimeDisplayTh(item.reportDate) : 'ยังไม่ระบุ'),
+            note: idHasReal && !idHasClock ? 'ใช้วันเริ่มเดิม' : (item.riskLevel ? `ระดับ ${item.riskLevel}` : ''),
+            state: idHasReal || item.reportDate ? 'done' : 'idle',
+            dotCls: 'bg-blue-600 text-white ring-4 ring-blue-100'
+          },
+          {
+            step: '2',
+            title: 'เริ่มจัดการ',
+            sub: 'Take Action',
+            time: actHasReal ? formatDateTimeDisplayTh(item.actionStartedAt) : 'ยังไม่ระบุเวลา',
+            note: item.responseOnTime === true ? 'เริ่มทันที (ผ่านเกณฑ์)' : (item.responseOnTime === false ? `ช้ากว่าเกณฑ์ ≤${formatMinutesTh(item.responseThresholdMin)}` : (actHasReal && !actHasClock ? 'ใช้วันเริ่มเดิม' : 'รอลงมือจัดการ')),
+            state: actHasReal || item.workflowSteps?.takeAction ? (item.responseOnTime === false ? 'warn' : 'done') : 'idle',
+            dotCls: item.responseOnTime === false ? 'bg-rose-600 text-white ring-4 ring-rose-100' : (actHasReal || item.workflowSteps?.takeAction ? 'bg-sky-600 text-white ring-4 ring-sky-100' : 'bg-white text-slate-400 border-2 border-dashed border-slate-300')
+          },
+          {
+            step: '3',
+            title: 'แจ้งผู้บริหาร',
+            sub: 'Report',
+            time: repExempt ? 'ไม่ต้องรายงาน (Low)' : (repHasReal ? formatDateTimeDisplayTh(item.reportedToExecAt) : 'ยังไม่ระบุเวลา'),
+            note: repExempt ? 'จัดการภายในสาขา' : (item.reportingOnTime === true ? 'แจ้งทันเวลา' : (item.reportingOnTime === false ? `เกินเกณฑ์ ≤${formatMinutesTh(item.reportingThresholdMin)}` : (repHasReal && !repHasClock ? 'ใช้วันเริ่มเดิม' : 'รอแจ้งผู้บริหาร'))),
+            state: repExempt ? 'muted' : (repHasReal ? (item.reportingOnTime === false ? 'warn' : 'done') : 'idle'),
+            dotCls: repExempt ? 'bg-slate-300 text-white' : (item.reportingOnTime === false ? 'bg-rose-600 text-white ring-4 ring-rose-100' : (repHasReal ? 'bg-indigo-600 text-white ring-4 ring-indigo-100' : 'bg-white text-slate-400 border-2 border-dashed border-slate-300'))
+          },
+          {
+            step: '4',
+            title: isOverdue ? 'เลยกำหนดติดตาม' : 'รายงาน & ติดตาม',
+            sub: 'Follow-up',
+            time: item.followUpDate ? `กำหนด: ${formatDateTimeDisplayTh(item.followUpDate)}` : (subHasReal ? formatDateTimeDisplayTh(item.submittedAt) : '-'),
+            note: isOverdue ? `⚠️ เกินกำหนด${item.overdueDays > 0 ? ` ${item.overdueDays} วัน` : ''}` : (item.status === 'Pending' ? '🟠 Pending (กำลังติดตาม)' : 'บันทึกเวลาส่งอัตโนมัติ'),
+            state: isOverdue ? 'warn' : ((subHasReal || hasFollow) ? 'done' : 'idle'),
+            dotCls: isOverdue ? 'bg-rose-600 text-white ring-4 ring-rose-200 animate-pulse' : ((subHasReal || hasFollow) ? 'bg-orange-500 text-white ring-4 ring-orange-100' : 'bg-white text-slate-400 border-2 border-dashed border-slate-300')
+          },
+          {
+            step: '5',
+            title: item.isClosed ? 'ปิดเคสสมบูรณ์' : 'ตรวจผล & ปิดจบ',
+            sub: 'Verify & Close',
+            time: item.isClosed ? (item.updatedAt ? formatDateTimeDisplayTh(item.updatedAt) : 'ปิดเคสแล้ว') : (item.status === 'Resolved' ? 'รอตรวจผล' : 'ยังไม่ปิดเคส'),
+            note: item.isClosed ? '✅ ตรวจสอบแล้วจบจริง' : (item.status === 'Resolved' ? '🟢 Resolved' : 'ยังไม่ถึงขั้นปิดเคส'),
+            state: item.isClosed ? 'done' : (item.status === 'Resolved' ? 'active' : 'idle'),
+            dotCls: item.isClosed ? 'bg-emerald-600 text-white ring-4 ring-emerald-100' : (item.status === 'Resolved' ? 'bg-teal-500 text-white ring-4 ring-teal-100' : 'bg-white text-slate-400 border-2 border-dashed border-slate-300')
+          }
+        ],
+        deltas: [delta12, delta23, delta34, delta45]
+      };
+    }
+
+    function buildHorizontalTimelineHtml(item) {
+      const { nodes, deltas } = buildProblemTimelineNodes(item);
+      let html = '<div class="hidden md:flex items-start justify-between w-full px-1 py-2">';
+      nodes.forEach((n, idx) => {
+        const iconText = n.state === 'done' ? '✓' : (n.state === 'warn' ? '!' : n.step);
+        html += `
+          <div class="flex flex-col items-center text-center w-36 flex-shrink-0">
+            <div class="w-9 h-9 rounded-full flex items-center justify-center font-black text-xs shadow-sm z-10 ${n.dotCls}">
+              ${iconText}
+            </div>
+            <div class="mt-2 text-xs font-black ${n.state === 'warn' ? 'text-rose-700' : (n.state === 'idle' ? 'text-slate-400' : 'text-slate-900')}">${escapeHtml(n.title)}</div>
+            <div class="text-xxxs font-mono font-bold mt-0.5 ${n.state === 'idle' ? 'text-slate-400' : 'text-slate-700'}">${escapeHtml(n.time)}</div>
+            <div class="text-xxxs mt-0.5 leading-tight ${n.state === 'warn' ? 'text-rose-600 font-bold' : 'text-slate-500'}">${escapeHtml(n.note)}</div>
+          </div>
+        `;
+        if (idx < deltas.length) {
+          const d = deltas[idx];
+          html += `
+            <div class="flex-1 flex flex-col items-center justify-start pt-3.5 px-1 min-w-[56px]">
+              <div class="relative w-full flex items-center">
+                <div class="w-full h-1 rounded-full ${d.lineCls}"></div>
+                <span class="absolute left-1/2 -translate-x-1/2 -top-3 px-2 py-0.5 rounded-full text-xxxs font-bold border whitespace-nowrap shadow-2xs ${d.cls}">
+                  ${escapeHtml(d.text)}
+                </span>
+              </div>
+            </div>
+          `;
+        }
+      });
+      html += '</div>';
+
+      // Mobile Vertical Connected Timeline Rail (< md)
+      html += `<div class="md:hidden">${buildVerticalTimelineHtml(item)}</div>`;
+      return html;
+    }
+
+    function buildVerticalTimelineHtml(item) {
+      const { nodes, deltas } = buildProblemTimelineNodes(item);
+      let html = '<div class="relative pl-6 space-y-3 py-1">';
+      nodes.forEach((n, idx) => {
+        const iconText = n.state === 'done' ? '✓' : (n.state === 'warn' ? '!' : n.step);
+        const isLast = idx === nodes.length - 1;
+        const d = !isLast ? deltas[idx] : null;
+        html += `
+          <div class="relative">
+            ${!isLast ? `<div class="absolute -left-[15px] top-6 bottom-[-18px] w-0.5 ${d.lineCls}"></div>` : ''}
+            <div class="absolute -left-6 top-0.5 w-5 h-5 rounded-full flex items-center justify-center font-black text-xxxs shadow-sm ${n.dotCls}">
+              ${iconText}
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-xs font-black ${n.state === 'warn' ? 'text-rose-700' : (n.state === 'idle' ? 'text-slate-400' : 'text-slate-900')}">${escapeHtml(n.title)}</span>
+              <span class="text-xxxs font-mono font-bold ${n.state === 'idle' ? 'text-slate-400' : 'text-slate-700'}">${escapeHtml(n.time)}</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
+              <span class="text-xxxs ${n.state === 'warn' ? 'text-rose-600 font-bold' : 'text-slate-500'}">${escapeHtml(n.note)}</span>
+              ${d && d.text ? `<span class="px-1.5 py-0.2 rounded-full text-xxxs font-bold border ${d.cls}">↓ ${escapeHtml(d.text)}</span>` : ''}
+            </div>
+          </div>
+        `;
+      });
+      html += '</div>';
+      return html;
+    }
+
     function renderProblemDetail(code) {
       const allProblems = (dashboardState.data && dashboardState.data.gmReport) ? dashboardState.data.gmReport.problemsList : [];
       let item = allProblems.find(p => p.code === code);
@@ -6076,28 +6271,24 @@
         }
       }
 
-      // 5-Step Process Stepper
+      // Render Visual Connected Timeline Track (เส้น Timeline)
       const stepperEl = document.getElementById('detailWorkflowStepper');
       if (stepperEl) {
-        const steps = [
-          { n: 1, title: '1. รับรู้ปัญหา', sub: 'Identify', done: item.workflowSteps?.identify },
-          { n: 2, title: '2. ประเมินเสี่ยง', sub: 'Assess', done: item.workflowSteps?.assess },
-          { n: 3, title: '3. จัดการทันที', sub: 'Take Action', done: item.workflowSteps?.takeAction },
-          { n: 4, title: '4. รายงาน/ติดตาม', sub: 'Report & Follow', done: item.workflowSteps?.reportFollowUp },
-          { n: 5, title: '5. ตรวจผล/ปิดจบ', sub: 'Verify & Close', done: item.workflowSteps?.verifyClose }
-        ];
-        stepperEl.innerHTML = steps.map(st => {
-          const isCur = item.workflowStep === st.n && !item.isClosed;
-          const cls = st.done
-            ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-            : (isCur ? 'bg-blue-50 border-blue-300 text-blue-900 ring-1 ring-blue-300' : 'bg-white border-slate-200 text-slate-400');
-          return `
-            <div class="p-2 rounded-xl border text-center ${cls}">
-              <div class="text-xxs sm:text-xs font-black leading-tight">${st.done ? '✅ ' : ''}${st.title}</div>
-              <div class="text-xxxs opacity-75 hidden sm:block">${st.sub}</div>
-            </div>
-          `;
-        }).join('');
+        stepperEl.innerHTML = buildHorizontalTimelineHtml(item);
+      }
+
+      // Render Auto-Recorded Timestamp History Strip (ประวัติเวลาที่ระบบบันทึกอัตโนมัติ)
+      const logStrip = document.getElementById('detailAutoLogStrip');
+      if (logStrip) {
+        const logs = Array.isArray(item.timelineLogs) ? item.timelineLogs : [];
+        if (logs.length > 0) {
+          logStrip.classList.remove('hidden');
+          logStrip.innerHTML = `<span class="font-bold text-slate-500 mr-1">🕒 ประวัติเวลาอัตโนมัติ:</span>` +
+            logs.map(l => `<span class="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 font-mono text-slate-700">${escapeHtml(l)}</span>`).join('<span class="text-slate-300">→</span>');
+        } else {
+          logStrip.classList.add('hidden');
+          logStrip.innerHTML = '';
+        }
       }
 
       const rMeta = getRiskBadgeMeta(item.riskLevel || item.urgency);
@@ -11248,8 +11439,10 @@
     function onProblemStatusChange(mode) {
       if (mode === 'add') {
         const status = document.getElementById('problemStatusSelect')?.value || 'In Progress';
+        const isOpen = status === 'Open';
         const isPending = status === 'Pending';
         const isClosed = status === 'Closed';
+        document.getElementById('addActionTimeReqMark')?.classList.toggle('hidden', isOpen);
         document.getElementById('addPendingReqMark')?.classList.toggle('hidden', !isPending);
         document.getElementById('addPendingDateMark')?.classList.toggle('hidden', !isPending);
         document.getElementById('addPendingHint')?.classList.toggle('hidden', !isPending);
@@ -11282,7 +11475,7 @@
       const modal = document.getElementById('problemInputModal');
       const subtitle = document.getElementById('problemModalSubtitle');
       const branchSelect = document.getElementById('problemBranchSelect');
-      if (subtitle) subtitle.textContent = `บันทึกลงชีท: ${mgr} - Problem List (ออก Case ID อัตโนมัติ)`;
+      if (subtitle) subtitle.textContent = `บันทึกลงชีท: ${mgr} - Problem List (ออก Case ID และบันทึกเวลาส่งอัตโนมัติ)`;
 
       const branches = getManagerBranchList(mgr);
       if (branchSelect) {
@@ -11291,10 +11484,10 @@
           : `<option value="ไม่ระบุสาขา">ไม่ระบุสาขา</option>`;
       }
 
-      const nowLocal = toDatetimeLocalVal(null);
+      // เคสใหม่ห้ามเติมเวลาอัตโนมัติแทนข้อมูลจริง — ให้ผู้จัดการกรอกเวลาเหตุการณ์จริงเท่านั้น!
       const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
-      setVal('problemIdentifiedAtInput', nowLocal);
-      setVal('problemActionStartedAtInput', nowLocal);
+      setVal('problemIdentifiedAtInput', '');
+      setVal('problemActionStartedAtInput', '');
       setVal('problemReportedToExecAtInput', '');
       setVal('problemSubjectInput', '');
       setVal('problemDetailInput', '');
@@ -11352,7 +11545,11 @@
         return;
       }
       if (!identifiedAt) {
-        showToast('⚠️ กรุณาระบุวันที่/เวลาที่รับรู้ปัญหา');
+        showToast('⚠️ กรุณาระบุวันที่/เวลาที่รับรู้ปัญหาจริง');
+        return;
+      }
+      if (status !== 'Open' && !actionStartedAt) {
+        showToast('⚠️ กรุณาระบุเวลาเริ่มจัดการจริง (หรือเปลี่ยนสถานะเป็น Open หากยังไม่ได้เริ่มดำเนินการ)');
         return;
       }
       if (status === 'Pending' && (!responsible || (!followUpPlan && !followUpDate))) {
@@ -11393,13 +11590,16 @@
 
         if (res && res.status === 'success') {
           const rec = res.record || {};
+          const nowAuto = toDatetimeLocalVal(null).replace('T', ' ');
+          const nowShort = `${nowAuto.slice(8,10)}/${nowAuto.slice(5,7)} ${nowAuto.slice(11,16)}`;
           savePendingSyncRecord(Object.assign({
             type: 'addProblem',
             caseId: rec.caseId || rec.code || '',
             code: rec.caseId || rec.code || '',
             rowIndex: rec.rowIndex || null,
-            submittedAt: rec.submittedAt || '',
-            updatedAt: rec.updatedAt || ''
+            submittedAt: rec.submittedAt || `${nowAuto}:00`,
+            updatedAt: rec.updatedAt || nowAuto,
+            timelineLogs: Array.isArray(rec.timelineLogs) && rec.timelineLogs.length > 0 ? rec.timelineLogs : [`[${nowShort}] ส่งรายงาน (${status})`]
           }, payload));
           if (dashboardState.data) {
             dashboardState.data = sanitizeDashboardData(dashboardState.data);
@@ -11459,8 +11659,8 @@
       setVal('updateProblemDetailInput', (item.problemDetail && item.problemDetail !== '-') ? item.problemDetail : '');
       setVal('updateProblemSolutionInput', (item.initialFix && item.initialFix !== '-') ? item.initialFix : '');
       setVal('updateProblemResponsibleInput', item.responsible || `ผจก. ${item.manager}`);
-      setVal('updateProblemIdentifiedAtInput', item.identifiedAt ? toDatetimeLocalVal(item.identifiedAt) : '');
-      setVal('updateProblemActionStartedAtInput', item.actionStartedAt ? toDatetimeLocalVal(item.actionStartedAt) : '');
+      setVal('updateProblemIdentifiedAtInput', hasClockTimeClient(item.identifiedAt) ? toDatetimeLocalVal(item.identifiedAt) : '');
+      setVal('updateProblemActionStartedAtInput', hasClockTimeClient(item.actionStartedAt) ? toDatetimeLocalVal(item.actionStartedAt) : '');
 
       const isExempt = String(item.reportedToExecAt || '').includes('ไม่ต้องรายงาน');
       const chk = document.getElementById('updateProblemReportExemptCheck');
@@ -11469,7 +11669,7 @@
         toggleReportTimeExempt('update');
       }
       if (!isExempt) {
-        setVal('updateProblemReportedToExecAtInput', item.reportedToExecAt ? toDatetimeLocalVal(item.reportedToExecAt) : '');
+        setVal('updateProblemReportedToExecAtInput', hasClockTimeClient(item.reportedToExecAt) ? toDatetimeLocalVal(item.reportedToExecAt) : '');
       }
 
       setVal('updateProblemFollowUpPlanInput', item.followUpPlan || '');
@@ -11501,24 +11701,24 @@
       const colH = document.getElementById('updateProblemDetailInput')?.value.trim() || '';
       const colI = document.getElementById('updateProblemSolutionInput')?.value.trim() || '';
       const responsible = document.getElementById('updateProblemResponsibleInput')?.value.trim() || '';
-      const identifiedRaw = document.getElementById('updateProblemIdentifiedAtInput')?.value || '';
-      const identifiedAt = identifiedRaw ? identifiedRaw.replace('T', ' ') : '';
-      const actionRaw = document.getElementById('updateProblemActionStartedAtInput')?.value || '';
-      const actionStartedAt = actionRaw ? actionRaw.replace('T', ' ') : '';
-      const reportExempt = document.getElementById('updateProblemReportExemptCheck')?.checked || false;
-      const repRaw = document.getElementById('updateProblemReportedToExecAtInput')?.value || '';
-      const reportedToExecAt = reportExempt ? 'ไม่ต้องรายงาน' : (repRaw ? repRaw.replace('T', ' ') : '');
-      const followUpPlan = document.getElementById('updateProblemFollowUpPlanInput')?.value.trim() || '';
-      const followUpDate = document.getElementById('updateProblemFollowUpDateInput')?.value || '';
-      const closeEvidence = document.getElementById('updateProblemCloseEvidenceInput')?.value.trim() || '';
-      const agmAudit = document.getElementById('updateProblemAgmAuditSelect')?.value || '';
-      const submitBtn = document.getElementById('updateProblemSubmitBtn');
-
       const allProblems = (dashboardState.data && dashboardState.data.gmReport && Array.isArray(dashboardState.data.gmReport.problemsList))
         ? dashboardState.data.gmReport.problemsList
         : [];
       const item = allProblems.find(p => p.code === code);
       const oldBranch = document.getElementById('updateProblemOldBranch')?.value || (item ? item.branch : newBranch);
+
+      const identifiedRaw = document.getElementById('updateProblemIdentifiedAtInput')?.value || '';
+      const identifiedAt = identifiedRaw ? identifiedRaw.replace('T', ' ') : (item && item.identifiedAt && !hasClockTimeClient(item.identifiedAt) ? item.identifiedAt : '');
+      const actionRaw = document.getElementById('updateProblemActionStartedAtInput')?.value || '';
+      const actionStartedAt = actionRaw ? actionRaw.replace('T', ' ') : (item && item.actionStartedAt && !hasClockTimeClient(item.actionStartedAt) ? item.actionStartedAt : '');
+      const reportExempt = document.getElementById('updateProblemReportExemptCheck')?.checked || false;
+      const repRaw = document.getElementById('updateProblemReportedToExecAtInput')?.value || '';
+      const reportedToExecAt = reportExempt ? 'ไม่ต้องรายงาน' : (repRaw ? repRaw.replace('T', ' ') : (item && item.reportedToExecAt && !hasClockTimeClient(item.reportedToExecAt) ? item.reportedToExecAt : ''));
+      const followUpPlan = document.getElementById('updateProblemFollowUpPlanInput')?.value.trim() || '';
+      const followUpDate = document.getElementById('updateProblemFollowUpDateInput')?.value || '';
+      const closeEvidence = document.getElementById('updateProblemCloseEvidenceInput')?.value.trim() || '';
+      const agmAudit = document.getElementById('updateProblemAgmAuditSelect')?.value || '';
+      const submitBtn = document.getElementById('updateProblemSubmitBtn');
 
       if (!manager) {
         showToast('⚠️ ไม่พบชื่อผู้จัดการของรายการนี้');
@@ -11568,14 +11768,24 @@
 
         if (res && res.status === 'success') {
           const finalCaseId = res.record?.caseId || res.record?.code || caseId || code;
+          const nowAuto = toDatetimeLocalVal(null).replace('T', ' ');
+          const nowShort = `${nowAuto.slice(8,10)}/${nowAuto.slice(5,7)} ${nowAuto.slice(11,16)}`;
+          const prevStatus = item ? item.status : '';
+          const fallbackLogs = Array.isArray(item?.timelineLogs) ? item.timelineLogs.slice() : [];
+          fallbackLogs.push(prevStatus && prevStatus !== status ? `[${nowShort}] ${prevStatus} → ${status}` : `[${nowShort}] อัปเดตข้อมูล (${status})`);
+          const finalLogs = (Array.isArray(res.record?.timelineLogs) && res.record.timelineLogs.length > 0) ? res.record.timelineLogs : fallbackLogs.slice(-8);
+
           savePendingSyncRecord(Object.assign({
             type: 'updateProblem',
-            updatedAt: res.record?.updatedAt || ''
+            updatedAt: res.record?.updatedAt || nowAuto,
+            timelineLogs: finalLogs
           }, payload, { caseId: finalCaseId, code: finalCaseId }));
 
           if (item) {
             item.caseId = finalCaseId;
             item.code = finalCaseId;
+            item.updatedAt = res.record?.updatedAt || nowAuto;
+            item.timelineLogs = finalLogs;
             if (newBranch) item.branch = newBranch;
             if (newSubject) item.subject = newSubject;
             if (category) item.category = category;

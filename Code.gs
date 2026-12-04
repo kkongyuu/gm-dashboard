@@ -91,8 +91,8 @@ function doGet(e) {
       const periodInfo = getCurrentPeriodInfo();
       const periodIndex = (periodParam !== null && !isNaN(periodParam)) ? periodParam : periodInfo.index;
 
-      // ใช้คีย์แคช v5 ที่รวมข้อมูล Problem & Risk Management 19 คอลัมน์ + KPI ครบทั้ง 3 รอบ
-      const cacheKey = 'gm_dash_cache_v5_p' + periodIndex;
+      // ใช้คีย์แคช v6 ที่รวมข้อมูล Problem & Risk Management 19 คอลัมน์ + Auto Timeline Log
+      const cacheKey = 'gm_dash_cache_v6_p' + periodIndex;
       const cache = CacheService.getScriptCache();
 
       // ⚡ FAST CACHE: หากมีแคชและไม่ได้สั่งรีเฟรช ตอบกลับทันทีใน 0.1-0.2 วินาที!
@@ -154,7 +154,7 @@ function autoWarmDashboardCache() {
         data: data
       });
       if (jsonStr.length < 100000) {
-        cache.put('gm_dash_cache_v5_p' + p, jsonStr, 900);
+        cache.put('gm_dash_cache_v6_p' + p, jsonStr, 900);
       }
     } catch (e) {
       console.warn('Auto warm error period ' + p + ': ' + e.message);
@@ -186,6 +186,7 @@ function clearDashboardCaches() {
   try {
     const cache = CacheService.getScriptCache();
     for (let p = 0; p <= 5; p++) {
+      cache.remove('gm_dash_cache_v6_p' + p);
       cache.remove('gm_dash_cache_v5_p' + p);
       cache.remove('gm_dash_cache_v4_p' + p);
       cache.remove('gm_dash_cache_v3_p' + p);
@@ -524,6 +525,15 @@ function parseProblemDateTime(rawVal, fallbackDateObj) {
   return dOnly;
 }
 
+function hasClockTimeStr(rawVal) {
+  if (!rawVal) return false;
+  if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
+    return rawVal.getHours() !== 0 || rawVal.getMinutes() !== 0 || rawVal.getSeconds() !== 0;
+  }
+  const s = String(rawVal).trim();
+  return /\d{1,2}[:.]\d{2}/.test(s);
+}
+
 function evaluateProblemSla(opts) {
   const riskLevel = opts.riskLevel || 'Low';
   const status = opts.status || 'Open';
@@ -533,14 +543,19 @@ function evaluateProblemSla(opts) {
   const reportingExempt = (reportedStr.indexOf('ไม่ต้องรายงาน') !== -1 || reportedStr.toLowerCase() === 'n/a');
   const reportedDt = reportingExempt ? null : parseProblemDateTime(reportedStr, identifiedDt);
 
+  const hasIdTime = hasClockTimeStr(opts.identifiedAt);
+  const hasActionTime = hasClockTimeStr(opts.actionStartedAt);
+  const hasReportTime = hasClockTimeStr(reportedStr);
+
   // เกณฑ์ Response Time (นาที): รับรู้ → เริ่มจัดการทันที
   const responseThresholdMin = riskLevel === 'Critical' ? 15 : (riskLevel === 'High' ? 30 : 240);
   // เกณฑ์ Reporting Time (นาที): รับรู้ → แจ้งผู้บริหาร (ตามบรีฟ: Critical ทันที ≤30น., High ≤2ชม., Low ≤24ชม.)
   const reportingThresholdMin = riskLevel === 'Critical' ? 30 : (riskLevel === 'High' ? 120 : 1440);
 
+  // คำนวณ SLA เฉพาะเคสที่มีเวลาจริง (HH:mm) เท่านั้น ไม่เอาวันที่ย้อนหลัง (date-only) มาหลอกคะแนน On-Time
   let responseMinutes = null;
   let responseOnTime = null;
-  if (identifiedDt && actionDt) {
+  if (hasIdTime && hasActionTime && identifiedDt && actionDt) {
     const diff = Math.round((actionDt.getTime() - identifiedDt.getTime()) / 60000);
     if (diff >= 0 && diff <= 43200) {
       responseMinutes = diff;
@@ -550,7 +565,7 @@ function evaluateProblemSla(opts) {
 
   let reportingMinutes = null;
   let reportingOnTime = null;
-  if (!reportingExempt && identifiedDt && reportedDt) {
+  if (!reportingExempt && hasIdTime && hasReportTime && identifiedDt && reportedDt) {
     const diff = Math.round((reportedDt.getTime() - identifiedDt.getTime()) / 60000);
     if (diff >= 0 && diff <= 43200) {
       reportingMinutes = diff;
@@ -638,18 +653,36 @@ function generatePermanentCaseId(sheet, managerName) {
 
 function parseAgmAuditFromColS(colSVal) {
   const s = String(colSVal || '').trim();
-  if (!s) return { updatedAt: '', agmAudit: '' };
-  const parts = s.split('|');
-  const updatedAt = String(parts[0] || '').trim();
-  const agmAudit = parts.length > 1 ? String(parts.slice(1).join('|')).replace(/^AGM:\s*/i, '').trim() : '';
-  return { updatedAt: updatedAt, agmAudit: agmAudit };
+  if (!s) return { updatedAt: '', agmAudit: '', timelineLogs: [] };
+  const parts = s.split('|').map(x => x.trim()).filter(Boolean);
+  let updatedAt = '';
+  let agmAudit = '';
+  let timelineLogs = [];
+
+  parts.forEach((seg, idx) => {
+    if (/^AGM:/i.test(seg)) {
+      agmAudit = seg.replace(/^AGM:\s*/i, '').trim();
+    } else if (/^LOG:/i.test(seg)) {
+      const logBody = seg.replace(/^LOG:\s*/i, '').trim();
+      if (logBody) {
+        timelineLogs = logBody.split(';').map(x => x.trim()).filter(Boolean);
+      }
+    } else if (idx === 0) {
+      updatedAt = seg;
+    }
+  });
+  return { updatedAt: updatedAt, agmAudit: agmAudit, timelineLogs: timelineLogs };
 }
 
-function formatColSValue(updatedAt, agmAudit) {
+function formatColSValue(updatedAt, agmAudit, timelineLogs) {
+  const segs = [];
   const u = String(updatedAt || '').trim();
   const a = String(agmAudit || '').trim();
-  if (a) return `${u} | AGM: ${a}`;
-  return u;
+  const logs = Array.isArray(timelineLogs) ? timelineLogs.filter(Boolean).slice(-8) : [];
+  if (u) segs.push(u);
+  if (a) segs.push(`AGM: ${a}`);
+  if (logs.length > 0) segs.push(`LOG: ${logs.join('; ')}`);
+  return segs.join(' | ');
 }
 
 function handleManagerAction(action, params) {
@@ -1099,7 +1132,9 @@ function handleManagerAction(action, params) {
       const tz = 'Asia/Bangkok';
       const reportDateTh = `${now.getDate()}/${now.getMonth() + 1}/${now.getFullYear() + 543}`;
       const submittedAt = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm:ss');
-      const updatedInfo = formatColSValue(Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'), agmAudit);
+      const shortStamp = Utilities.formatDate(now, tz, 'dd/MM HH:mm');
+      const initLogs = [`[${shortStamp}] ส่งรายงาน (${status})`];
+      const updatedInfo = formatColSValue(Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'), agmAudit, initLogs);
 
       const targetRow = findFirstEmptyProblemRow(pSheet);
       const caseId = String(params.caseId || '').trim() || generatePermanentCaseId(pSheet, manager);
@@ -1192,6 +1227,7 @@ function handleManagerAction(action, params) {
         submittedAt: submittedAt,
         updatedAt: Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'),
         agmAudit: agmAudit,
+        timelineLogs: initLogs,
         responseMinutes: sla.responseMinutes,
         responseOnTime: sla.responseOnTime,
         responseThresholdMin: sla.responseThresholdMin,
@@ -1239,7 +1275,9 @@ function handleManagerAction(action, params) {
       const now = new Date();
       const tz = 'Asia/Bangkok';
       const updatedTimeStr = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm');
+      const shortStamp = Utilities.formatDate(now, tz, 'dd/MM HH:mm');
       let resolvedCaseId = targetCaseId;
+      let finalTimelineLogs = [];
 
       function applyProblemUpdateOnSheet(sheet) {
         if (!sheet) return -1;
@@ -1322,10 +1360,18 @@ function handleManagerAction(action, params) {
             sheet.getRange(matched, 18).setValue(Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm:ss'));
           }
 
-          // อัปเดต Col S (updatedAt + AGM Audit)
+          // อัปเดต Col S (updatedAt + AGM Audit + Auto Timeline Log)
+          const existingStatusNorm = normalizeProblemStatus(existingRow.length > 4 ? existingRow[4] : '');
           const existingS = parseAgmAuditFromColS(existingRow.length > 18 ? existingRow[18] : '');
           const finalAudit = params.agmAudit !== undefined ? String(params.agmAudit).trim() : existingS.agmAudit;
-          sheet.getRange(matched, 19).setValue(formatColSValue(updatedTimeStr, finalAudit));
+          const nextLogs = (existingS.timelineLogs || []).slice();
+          if (normalizedStatus && normalizedStatus !== existingStatusNorm) {
+            nextLogs.push(`[${shortStamp}] ${existingStatusNorm} → ${normalizedStatus}`);
+          } else {
+            nextLogs.push(`[${shortStamp}] อัปเดตข้อมูล (${normalizedStatus || existingStatusNorm})`);
+          }
+          finalTimelineLogs = nextLogs.slice(-8);
+          sheet.getRange(matched, 19).setValue(formatColSValue(updatedTimeStr, finalAudit, finalTimelineLogs));
         }
         return matched;
       }
@@ -1374,7 +1420,8 @@ function handleManagerAction(action, params) {
         followUpDate: params.followUpDate,
         closeEvidence: params.closeEvidence,
         agmAudit: params.agmAudit,
-        updatedAt: updatedTimeStr
+        updatedAt: updatedTimeStr,
+        timelineLogs: finalTimelineLogs
       };
 
       recordPendingSyncAction(updateSyncRecord);
@@ -1886,9 +1933,13 @@ function getGmDashboardDataFast(periodInfo) {
             if (pu.closeEvidence !== undefined) item.closeEvidence = String(pu.closeEvidence).trim();
             if (pu.status) item.status = String(pu.status).trim();
             if (pu.riskLevel || pu.urgency) item.urgency = String(pu.riskLevel || pu.urgency).trim();
-            if (pu.updatedAt || pu.agmAudit !== undefined) {
+            if (pu.updatedAt || pu.agmAudit !== undefined || Array.isArray(pu.timelineLogs)) {
               const curS = parseAgmAuditFromColS(item.colSRaw);
-              item.colSRaw = formatColSValue(pu.updatedAt || curS.updatedAt, pu.agmAudit !== undefined ? pu.agmAudit : curS.agmAudit);
+              item.colSRaw = formatColSValue(
+                pu.updatedAt || curS.updatedAt,
+                pu.agmAudit !== undefined ? pu.agmAudit : curS.agmAudit,
+                Array.isArray(pu.timelineLogs) && pu.timelineLogs.length > 0 ? pu.timelineLogs : curS.timelineLogs
+              );
             }
           }
         }
@@ -2023,6 +2074,7 @@ function getGmDashboardDataFast(periodInfo) {
             submittedAt: pRow.submittedAt || '',
             updatedAt: parsedS.updatedAt || '',
             agmAudit: parsedS.agmAudit || '',
+            timelineLogs: parsedS.timelineLogs || [],
             responseMinutes: sla.responseMinutes,
             responseOnTime: sla.responseOnTime,
             responseThresholdMin: sla.responseThresholdMin,
