@@ -1264,10 +1264,9 @@
             <select id="probFilterCategory" onchange="applyProblemFilters()" class="bg-transparent text-xs font-semibold text-slate-800 outline-none w-full cursor-pointer">
               <option value="ALL">ทุกหมวดหมู่</option>
               <option value="คนไข้">👥 คนไข้</option>
-              <option value="งานระบบ">⚙️ งานระบบ</option>
-              <option value="บัญชี">💼 บัญชี</option>
               <option value="พนักงาน">👔 พนักงาน</option>
-              <option value="ทั่วไป">📋 ทั่วไป</option>
+              <option value="บัญชี">💼 บัญชี</option>
+              <option value="งานระบบ">⚙️ งานระบบ</option>
             </select>
           </div>
 
@@ -2904,27 +2903,28 @@
           </div>
         </div>
 
-        <!-- แถว 2: (3) รายละเอียดปัญหา (หัวข้อสั้น + รายละเอียด) -->
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div class="sm:col-span-2">
-            <label class="block text-xs font-bold text-slate-700 mb-1">3. หัวข้อ/สรุปปัญหา <span class="text-red-500">*</span></label>
-            <input type="text" id="problemSubjectInput" required placeholder="เช่น ลูกค้าร้องเรียนเรื่องการรักษา / เครื่องมือขัดข้อง..." class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none">
+        <!-- แถว 2: (3) ประเภทเรื่อง (F) → หัวเรื่อง (G) Cascading Dropdown ตรงตามแท็บ Topic 100% + รายละเอียดปัญหา (H) -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">ประเภทเรื่อง (ตรงตาม Dropdown ชีท) <span class="text-red-500">*</span></label>
+            <select id="problemCategorySelect" onchange="onProblemCategoryChange('add')" class="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none">
+              <option value="คนไข้">👥 คนไข้</option>
+              <option value="พนักงาน">👔 พนักงาน</option>
+              <option value="บัญชี">💼 บัญชี</option>
+              <option value="งานระบบ">⚙️ งานระบบ</option>
+            </select>
           </div>
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">หมวดหมู่ (เสริม)</label>
-            <select id="problemCategorySelect" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none">
-              <option value="คนไข้">👥 คนไข้ / บริการ</option>
-              <option value="งานระบบ">⚙️ งานระบบ / อุปกรณ์</option>
-              <option value="พนักงาน">👔 พนักงาน / บุคลากร</option>
-              <option value="บัญชี">💼 บัญชี / การเงิน</option>
-              <option value="ทั่วไป" selected>📋 ทั่วไป</option>
+            <label class="block text-xs font-bold text-slate-700 mb-1">หัวเรื่อง (ตรงตามแท็บ Topic) <span class="text-red-500">*</span></label>
+            <select id="problemSubjectInput" required class="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none">
+              <!-- Populated dynamically by onProblemCategoryChange('add') -->
             </select>
           </div>
         </div>
 
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">รายละเอียดปัญหาเพิ่มเติม</label>
-          <textarea id="problemDetailInput" rows="2" placeholder="ระบุข้อเท็จจริงเบื้องต้นและผลกระทบที่เกิดขึ้น..." class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none"></textarea>
+          <label class="block text-xs font-bold text-slate-700 mb-1">3. รายละเอียดปัญหา <span class="text-red-500">*</span></label>
+          <textarea id="problemDetailInput" rows="2" required placeholder="อธิบายข้อเท็จจริงเบื้องต้นและผลกระทบที่เกิดขึ้น เช่น ลูกค้าร้องเรียนเรื่องการรักษา..." class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none"></textarea>
         </div>
 
         <!-- แถว 3: (4) ระดับความเสี่ยง 3 ระดับ + คำเตือน -->
@@ -2939,9 +2939,9 @@
               </select>
             </div>
             <div>
-              <label class="block text-xs font-bold text-slate-700 mb-1">ต้องการให้ GM ช่วยเหลือ (เสริม)</label>
+              <label class="block text-xs font-bold text-slate-700 mb-1">ความต้องการให้ GM ช่วย (ตรงตาม Dropdown ชีท)</label>
               <select id="problemNeedsGmSelect" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none bg-white">
-                <option value="-">- จัดการเองได้ (ไม่ต้องการ)</option>
+                <option value="จัดการเองได้">จัดการเองได้</option>
                 <option value="แจ้งให้ทราบ">ℹ️ แจ้งให้ทราบ</option>
                 <option value="ขออนุมัติ">📝 ขออนุมัติ</option>
                 <option value="ขอให้ GM เข้า Support">🚨 ขอให้ GM เข้า Support</option>
@@ -3072,32 +3072,30 @@
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">1. สาขา</label>
-            <input type="text" id="updateProblemBranchInput" placeholder="ระบุชื่อสาขา..." class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none">
+            <select id="updateProblemBranchInput" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none">
+              <!-- Populated via JS with official 19 branches -->
+            </select>
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">2. วันที่/เวลาที่รับรู้ปัญหา</label>
             <input type="datetime-local" id="updateProblemIdentifiedAtInput" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none">
           </div>
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">หมวดหมู่</label>
-            <select id="updateProblemCategorySelect" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none">
-              <option value="ทั่วไป">ทั่วไป</option>
-              <option value="คนไข้">คนไข้</option>
-              <option value="งานระบบ">งานระบบ</option>
-              <option value="บัญชี">บัญชี</option>
-              <option value="พนักงาน">พนักงาน</option>
-              <option value="บุคลากร">บุคลากร</option>
-              <option value="สถานที่และอุปกรณ์">สถานที่และอุปกรณ์</option>
-              <option value="CRM และยอดขาย">CRM และยอดขาย</option>
-              <option value="ระบบและเทคโนโลยี">ระบบและเทคโนโลยี</option>
-              <option value="อื่นๆ">อื่นๆ</option>
+            <label class="block text-xs font-bold text-slate-700 mb-1">ประเภทเรื่อง (Topic)</label>
+            <select id="updateProblemCategorySelect" onchange="onProblemCategoryChange('update')" class="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none">
+              <option value="คนไข้">👥 คนไข้</option>
+              <option value="พนักงาน">👔 พนักงาน</option>
+              <option value="บัญชี">💼 บัญชี</option>
+              <option value="งานระบบ">⚙️ งานระบบ</option>
             </select>
           </div>
         </div>
 
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">3. หัวข้อปัญหา</label>
-          <input type="text" id="updateProblemSubjectInput" required placeholder="ระบุหัวข้อปัญหา..." class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none">
+          <label class="block text-xs font-bold text-slate-700 mb-1">หัวเรื่อง (ตรงตามแท็บ Topic)</label>
+          <select id="updateProblemSubjectInput" required class="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none">
+            <!-- Populated dynamically by onProblemCategoryChange('update') -->
+          </select>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -3122,7 +3120,7 @@
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">ขอ GM ช่วยเหลือ</label>
             <select id="updateProblemNeedsGmSelect" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none">
-              <option value="-">- จัดการเองได้</option>
+              <option value="จัดการเองได้">จัดการเองได้</option>
               <option value="แจ้งให้ทราบ">ℹ️ แจ้งให้ทราบ</option>
               <option value="ขออนุมัติ">📝 ขออนุมัติ</option>
               <option value="ขอให้ GM เข้า Support">🚨 ขอให้ GM เข้า Support</option>
@@ -3763,6 +3761,57 @@
     // =========================================================================
     // 🛡️ PROBLEM & RISK MANAGEMENT CLIENT HELPERS (5-STEP, 3 RISK LEVELS, SLA)
     // =========================================================================
+    const OFFICIAL_BRANCH_LIST = [
+      'สาขามิสทีน', 'สาขาเพชรเกษม', 'สาขารัตนาธิเบศร์', 'สาขาบางนา', 'สาขาเชียงใหม่',
+      'สาขาพิษณุโลก', 'สาขาชลบุรี', 'สาขาขอนแก่น', 'สาขาหาดใหญ่', 'สาขาอุบล',
+      'สาขาเชียงราย', 'สาขาระยอง', 'สาขาดอนเมือง', 'สาขาพระรามเก้า', 'สาขาสุราษ',
+      'สาขาท่าพระ', 'สาขาหนองจอก', 'สาขานครปฐม', 'สาขายะลา'
+    ];
+
+    // ตรงตามแท็บ Topic!A2:B22 ใน Google Sheets ทั้ง 12 ไฟล์แบบ 100% (strict: true)
+    const TOPIC_CATALOG = {
+      'คนไข้': ['คืนคอร์ส', 'Complaint', 'Accident', 'ชื่อเสียง/Social media', 'Side effect/ผลการรักษา', 'Service'],
+      'พนักงาน': ['ลาออก', 'ขาดงาน', 'Performance ตก', 'วินัยขาด', 'ความขัดแย้ง'],
+      'บัญชี': ['ยอดตก', 'CRM ต่ำ', 'New Case ต่ำ', 'มีรายการรอชำระ', 'ค้างค่าเช่า'],
+      'งานระบบ': ['เครื่องเสีย', 'อาคารสถานที่', 'งานระบบ', 'Standard', 'SOP']
+    };
+
+    function onProblemCategoryChange(mode, preferredSubject = '') {
+      const catEl = document.getElementById(mode === 'add' ? 'problemCategorySelect' : 'updateProblemCategorySelect');
+      const subjEl = document.getElementById(mode === 'add' ? 'problemSubjectInput' : 'updateProblemSubjectInput');
+      if (!catEl || !subjEl) return;
+
+      const cat = TOPIC_CATALOG[catEl.value] ? catEl.value : 'คนไข้';
+      const topics = TOPIC_CATALOG[cat] || [];
+      const curVal = (preferredSubject || subjEl.value || '').trim();
+
+      let optsHtml = topics.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+      if (curVal && !topics.includes(curVal)) {
+        // กรณีเคสเก่ามีหัวข้อพิเศษนอก 21 หัวข้อ ให้คงไว้ตอนแก้ไขได้
+        const matchedCat = Object.keys(TOPIC_CATALOG).find(k => TOPIC_CATALOG[k].includes(curVal));
+        if (!matchedCat) {
+          optsHtml += `<option value="${escapeHtml(curVal)}">${escapeHtml(curVal)} (ค่าเดิม)</option>`;
+        }
+      }
+      subjEl.innerHTML = optsHtml;
+      if (curVal && Array.from(subjEl.options).some(o => o.value === curVal)) {
+        subjEl.value = curVal;
+      } else if (topics.length > 0) {
+        subjEl.value = topics[0];
+      }
+    }
+
+    function normalizeProblemCategoryClient(rawCat, rawSubject) {
+      const c = String(rawCat || '').trim();
+      if (TOPIC_CATALOG[c]) return c;
+      const s = String(rawSubject || '').trim();
+      const bySubj = Object.keys(TOPIC_CATALOG).find(k => TOPIC_CATALOG[k].includes(s));
+      if (bySubj) return bySubj;
+      if (c.includes('บุคลากร') || c.includes('พนักงาน')) return 'พนักงาน';
+      if (c.includes('บัญชี') || c.includes('ยอดขาย') || c.includes('CRM')) return 'บัญชี';
+      if (c.includes('คนไข้') || c.includes('ลูกค้า')) return 'คนไข้';
+      return 'งานระบบ';
+    }
     function normalizeProblemRiskClient(rawVal) {
       const s = String(rawVal || '').trim();
       const lower = s.toLowerCase();
@@ -4667,7 +4716,7 @@
           if (!p.category) p.category = 'ทั่วไป';
           if (!p.subject) p.subject = '(ไม่ได้ระบุหัวข้อ)';
           if (!p.needsGmHelp) p.needsGmHelp = '-';
-          p.isNeedGm = Boolean(p.needsGmHelp && p.needsGmHelp !== '-' && p.needsGmHelp !== 'ไม่ระบุ');
+          p.isNeedGm = Boolean(p.needsGmHelp && p.needsGmHelp !== '-' && p.needsGmHelp !== 'ไม่ระบุ' && p.needsGmHelp !== 'จัดการเองได้');
 
           const rawColH = p.colH ?? p['เนื้อหา'] ?? p['รายละเอียดปัญหา'] ?? p.content ?? p.problemDetail ?? p.detail ?? p.description ?? p.h;
           const rawColI = p.colI ?? p['การแก้ไขปัญหา'] ?? p['การแก้ไขเบื้องต้น'] ?? p.solution ?? p.initialFix ?? p.fix ?? p.action ?? p.i;
@@ -4852,10 +4901,33 @@
     // 3. FETCH & LOAD DATA (100% LIVE GOOGLE SHEETS ONLY - ALL 3 PERIODS AT ONCE)
     // =========================================================================
     // =========================================================================
-    // SMART AUTO-SYNC ENGINE (ตรวจจับการเปลี่ยนแปลงแบบเบา — รีเฟรชเฉพาะเมื่อมีข้อมูลใหม่จริง!)
+    // ULTRA-LOW QUOTA SMART AUTO-SYNC ENGINE
+    // - ปกติเช็กแค่ PropertiesService (~0.05 วิ ไม่แตะ Google Sheets เลย!)
+    // - สแกนชีทจับการแก้ตรงใน Sheets ไม่เกิน 1 ครั้งทุก 5 นาที (แชร์แคช 300 วิทุกคน)
+    // - Idle Backoff: นิ่งเกิน 5 นาทีชะลอเป็น 3 นาที / นิ่งเกิน 15 นาทีหยุดพักอัตโนมัติ
+    // - Warm-Open Skip: เปิดหน้าใหม่ถ้าเวอร์ชันตรงกับ localStorage ไม่ดึงก้อนใหญ่ซ้ำ!
+    // - Content Hash Guard: กัน Double-Refresh จาก IMPORTRANGE ดีเลย์
     // =========================================================================
     let smartAutoSyncTimer = null;
     let isCheckingDataVersion = false;
+    let lastUserActivityTs = Date.now();
+    let lastSheetScanTs = Date.now();
+    let lastRenderedContentHash = '';
+
+    function computeDashboardContentHash(data) {
+      try {
+        if (!data || !data.gmReport) return '';
+        const probs = (data.gmReport.problemsList || []).map(p =>
+          `${p.code}|${p.branch}|${p.riskLevel}|${p.status}|${p.subject}|${p.problemDetail}|${p.initialFix}|${p.followUpDate}|${p.updatedAt}|${p.agmAudit}`
+        ).join('~');
+        const mgrs = (data.gmReport.managers || []).map(m =>
+          `${m.manager}:${m.actualMeetings}:${(m.branches || []).map(b => b.status).join(',')}`
+        ).join('~');
+        return `${probs.length}#${probs}#${mgrs}`;
+      } catch (e) {
+        return '';
+      }
+    }
 
     function isAnyInputModalOpen() {
       const modalIds = ['problemInputModal', 'updateProblemModal', 'meetingInputModal', 'updateMeetingModal', 'reportGmModal', 'settingsModal', 'managerPinModal'];
@@ -4871,71 +4943,106 @@
       } catch (e) { /* ignore */ }
     }
 
+    async function fetchServerDataVersionLightweight(includeSheetScan = false) {
+      try {
+        if (typeof google !== 'undefined' && google.script && google.script.run) {
+          return await new Promise((resolve) => {
+            google.script.run
+              .withSuccessHandler(res => resolve(res && res.version ? res.version : null))
+              .withFailureHandler(() => resolve(null))
+              .getDashboardDataVersion(Boolean(includeSheetScan));
+          });
+        }
+        const activeApiUrl = dashboardState.apiUrl || DEFAULT_LIVE_API_URL;
+        const scanParam = includeSheetScan ? '&scan=1' : '';
+        const res = await fetch(`${activeApiUrl}?action=checkVersion${scanParam}&_t=${Date.now()}`);
+        if (res.ok) {
+          const json = await res.json();
+          if (json && json.status === 'success' && json.version) {
+            return json.version;
+          }
+        }
+      } catch (e) { /* silent */ }
+      return null;
+    }
+
     async function checkForDataUpdatesSilently(triggerReason = 'poll') {
       if (isCheckingDataVersion || dashboardState.isFetchingData) return;
       if (document.visibilityState !== 'visible') return;
       if (isAnyInputModalOpen()) return;
       if (dashboardState.isLockedManagerMode && dashboardState.currentManager && !isManagerPinUnlocked(dashboardState.currentManager)) return;
 
+      const idleMs = Date.now() - lastUserActivityTs;
+      // นิ่งเกิน 15 นาที (ไม่ขยับเมาส์/ไม่แตะจอ) -> หยุดยิง API ทันทีเพื่อประหยัดโควต้า GAS!
+      if (triggerReason === 'interval' && idleMs > 15 * 60 * 1000) return;
+
       isCheckingDataVersion = true;
       try {
-        let serverVersion = null;
-        if (typeof google !== 'undefined' && google.script && google.script.run) {
-          serverVersion = await new Promise((resolve) => {
-            google.script.run
-              .withSuccessHandler(res => resolve(res && res.version ? res.version : null))
-              .withFailureHandler(() => resolve(null))
-              .getDashboardDataVersion(false);
-          });
-        } else {
-          const activeApiUrl = dashboardState.apiUrl || DEFAULT_LIVE_API_URL;
-          const res = await fetch(`${activeApiUrl}?action=checkVersion&_t=${Date.now()}`);
-          if (res.ok) {
-            const json = await res.json();
-            if (json && json.status === 'success' && json.version) {
-              serverVersion = json.version;
-            }
-          }
-        }
-
+        // ขอสแกนชีทจับการแก้ตรงใน Sheets อย่างมาก 1 ครั้งทุก 5 นาที (Server แคช 300 วิร่วมกันทุกคน)
+        const shouldScanSheet = (Date.now() - lastSheetScanTs) >= (5 * 60 * 1000);
+        const serverVersion = await fetchServerDataVersionLightweight(shouldScanSheet);
+        if (shouldScanSheet) lastSheetScanTs = Date.now();
         if (!serverVersion) return;
 
-        // ครั้งแรกที่รู้เวอร์ชัน: จำค่าไว้เฉยๆ ไม่ต้องรีเฟรชซ้ำ
+        // แยกเปรียบเทียบ propVersion (จากการบันทึกผ่านเว็บ) และ sheetSig (ถ้ามี)
         if (!dashboardState.lastKnownDataVersion) {
           dashboardState.lastKnownDataVersion = serverVersion;
           return;
         }
+        const curProp = String(dashboardState.lastKnownDataVersion).split('|')[0];
+        const srvProp = String(serverVersion).split('|')[0];
+        const curSig = String(dashboardState.lastKnownDataVersion).split('|')[1] || 'fast';
+        const srvSig = String(serverVersion).split('|')[1] || 'fast';
 
-        // หากเวอร์ชันเหมือนเดิม = ไม่มีการอัปเดตใดๆ -> ห้ามรีเฟรช!
-        if (serverVersion === dashboardState.lastKnownDataVersion) {
+        // ถ้า propVersion เท่าเดิม และ (โหมดเร็ว 'fast' หรือ sheetSig เท่าเดิม) -> ไม่มีการอัปเดตใดๆ ไม่ต้องรีเฟรช!
+        if (curProp === srvProp && (srvSig === 'fast' || curSig === 'fast' || curSig === srvSig)) {
+          if (srvSig !== 'fast') dashboardState.lastKnownDataVersion = serverVersion;
           return;
         }
 
-        // พบการอัปเดตข้อมูลใหม่จริง -> ดึงข้อมูลใหม่แบบเงียบๆ อัปเดตหน้าจอทันที!
+        // พบการอัปเดตจริง -> ดึงข้อมูลใหม่แบบเงียบๆ
         dashboardState.lastKnownDataVersion = serverVersion;
         await fetchDashboardData(true, { silent: true, autoSynced: true });
       } catch (e) {
-        // เงียบไว้ไม่รบกวนผู้ใช้หากเช็กพื้นหลังไม่สำเร็จชั่วคราว
+        // silent
       } finally {
         isCheckingDataVersion = false;
       }
     }
 
-    function startSmartAutoSync() {
-      if (smartAutoSyncTimer) clearInterval(smartAutoSyncTimer);
-      // เช็กเวอร์ชันแบบเบาๆ ทุก 20 วินาที (เฉพาะเมื่อเปิดแท็บอยู่และไม่ได้เปิดฟอร์มพิมพ์งาน)
-      smartAutoSyncTimer = setInterval(() => {
-        checkForDataUpdatesSilently('interval');
-      }, 20000);
+    function scheduleNextSmartAutoSync() {
+      if (smartAutoSyncTimer) clearTimeout(smartAutoSyncTimer);
+      const idleMs = Date.now() - lastUserActivityTs;
+      // ใช้งานปกติ: เช็กทุก 45 วิ (PropertiesService ~0.05 วิ ไม่แตะชีท) | นิ่ง >5 นาที: ชะลอเป็น 3 นาที
+      const delayMs = idleMs > (5 * 60 * 1000) ? (180 * 1000) : (45 * 1000);
+      smartAutoSyncTimer = setTimeout(async () => {
+        await checkForDataUpdatesSilently('interval');
+        scheduleNextSmartAutoSync();
+      }, delayMs);
+    }
 
-      // เช็กทันทีเมื่อสลับกลับมาดูแท็บนี้
+    function startSmartAutoSync() {
+      const markActive = () => {
+        const wasDeepIdle = (Date.now() - lastUserActivityTs) > (15 * 60 * 1000);
+        lastUserActivityTs = Date.now();
+        if (wasDeepIdle) {
+          checkForDataUpdatesSilently('resume');
+          scheduleNextSmartAutoSync();
+        }
+      };
+      ['click', 'keydown', 'touchstart'].forEach(evt => {
+        window.addEventListener(evt, markActive, { passive: true });
+      });
+
+      scheduleNextSmartAutoSync();
+
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
+          lastUserActivityTs = Date.now();
           checkForDataUpdatesSilently('visibility');
         }
       });
 
-      // ซิงค์ทันที (<100ms) ระหว่างแท็บในเบราว์เซอร์เดียวกันเมื่อมีการบันทึกจากอีกแท็บ
       window.addEventListener('storage', (ev) => {
         if (ev.key === 'gm_data_sync_ping' && ev.newValue) {
           if (!isAnyInputModalOpen()) {
@@ -4954,7 +5061,6 @@
       const refreshIcon = document.getElementById('refreshIcon');
       if (refreshIcon && !isSilent) refreshIcon.classList.add('animate-spin');
 
-      // Clear any older cache versions (bump to v12 for migrated Problem & Risk V2)
       const CACHE_PREFIX = dashboardState.isLockedManagerMode && dashboardState.currentManager
         ? `gm_dash_cache_v12_monthly_mgr_${dashboardState.currentManager}`
         : 'gm_dash_cache_v12_monthly_live';
@@ -4965,8 +5071,9 @@
       } catch (e) { /* ignore */ }
       const cacheKey = CACHE_PREFIX;
       let hasLocalCache = false;
+      let cachedPropVersion = null;
 
-      // ⚡ ขั้นตอนที่ 1: ตรวจสอบแคชข้อมูลจริงจาก Google Sheet ในเบราว์เซอร์
+      // ⚡ ขั้นตอนที่ 1: โหลดแคชข้อมูลจริงจากเบราว์เซอร์ทันที
       if (isForcedRefresh && !isSilent) {
         clearLocalDashboardCache();
       } else if (!isForcedRefresh) {
@@ -4975,8 +5082,12 @@
           if (cachedStr) {
             const parsed = JSON.parse(cachedStr);
             if (parsed && parsed.gmReport) {
-              if (parsed.dataVersion) dashboardState.lastKnownDataVersion = parsed.dataVersion;
+              if (parsed.dataVersion) {
+                dashboardState.lastKnownDataVersion = parsed.dataVersion;
+                cachedPropVersion = String(parsed.dataVersion).split('|')[0];
+              }
               dashboardState.data = sanitizeDashboardData(parsed);
+              lastRenderedContentHash = computeDashboardContentHash(dashboardState.data);
               renderDashboard();
               hideGlobalLoader();
               hasLocalCache = true;
@@ -4985,6 +5096,24 @@
         } catch (e) {
           console.warn('Local cache error:', e);
         }
+      }
+
+      // ⚡ Warm-Open Skip: ถ้าเปิดหน้าใหม่และมีแคชใน localStorage อยู่แล้ว ให้เช็กเวอร์ชันเบาๆ (~0.05 วิ) ก่อน!
+      // หากเวอร์ชันตรงกัน (ไม่มีข้อมูลใหม่) -> ข้ามการโหลดก้อนใหญ่ทั้งหมด ประหยัดโควต้า GAS 100%!
+      if (!isForcedRefresh && hasLocalCache && cachedPropVersion) {
+        try {
+          const srvVer = await fetchServerDataVersionLightweight(false);
+          if (srvVer) {
+            const srvProp = String(srvVer).split('|')[0];
+            if (srvProp === cachedPropVersion) {
+              dashboardState.lastKnownDataVersion = srvVer;
+              dashboardState.isFetchingData = false;
+              if (refreshIcon) refreshIcon.classList.remove('animate-spin');
+              hideGlobalLoader();
+              return;
+            }
+          }
+        } catch (verErr) { /* fallback to normal fetch */ }
       }
 
       if (!hasLocalCache && !isSilent) {
@@ -5001,10 +5130,15 @@
               .withSuccessHandler(function(serverData) {
                 if (serverData) {
                   if (serverData.dataVersion) dashboardState.lastKnownDataVersion = serverData.dataVersion;
-                  dashboardState.data = sanitizeDashboardData(serverData);
+                  const sanitized = sanitizeDashboardData(serverData);
+                  const newHash = computeDashboardContentHash(sanitized);
+                  dashboardState.data = sanitized;
                   try { localStorage.setItem(cacheKey, JSON.stringify(dashboardState.data)); } catch (e) {}
-                  renderDashboard();
-                  if (isAutoSynced) showToast('🔄 พบข้อมูลอัปเดตใหม่ — ซิงค์เข้าสู่หน้าจอแล้ว');
+                  if (!isAutoSynced || newHash !== lastRenderedContentHash) {
+                    lastRenderedContentHash = newHash;
+                    renderDashboard();
+                    if (isAutoSynced) showToast('🔄 พบข้อมูลอัปเดตใหม่ — ซิงค์เข้าสู่หน้าจอแล้ว');
+                  }
                 }
                 resolve();
               })
@@ -5058,11 +5192,18 @@
           if (finalData.dataVersion) {
             dashboardState.lastKnownDataVersion = finalData.dataVersion;
           }
-          dashboardState.data = sanitizeDashboardData(finalData);
+          const sanitized = sanitizeDashboardData(finalData);
+          const newHash = computeDashboardContentHash(sanitized);
+          dashboardState.data = sanitized;
           try { localStorage.setItem(cacheKey, JSON.stringify(dashboardState.data)); } catch (e) {}
-          renderDashboard();
-          if (isAutoSynced) {
-            showToast('🔄 พบข้อมูลอัปเดตใหม่ — ซิงค์เข้าสู่หน้าจอแล้ว');
+
+          // Content Hash Guard: ถ้าเป็น Silent Auto-Sync และเนื้อหาเหมือนเดิมเป๊ะ (เช่น IMPORTRANGE เพิ่งตามทัน PendingSync) ไม่ต้อง re-render ซ้ำ!
+          if (!isAutoSynced || newHash !== lastRenderedContentHash) {
+            lastRenderedContentHash = newHash;
+            renderDashboard();
+            if (isAutoSynced) {
+              showToast('🔄 พบข้อมูลอัปเดตใหม่ — ซิงค์เข้าสู่หน้าจอแล้ว');
+            }
           }
         } else {
           throw new Error(result0.message || 'API Error');
@@ -11654,10 +11795,9 @@
       if (subtitle) subtitle.textContent = `บันทึกลงชีท: ${mgr} - Problem List (ออก Case ID และบันทึกเวลาส่งอัตโนมัติ)`;
 
       const branches = getManagerBranchList(mgr);
+      const validBranches = branches.length > 0 ? branches : OFFICIAL_BRANCH_LIST;
       if (branchSelect) {
-        branchSelect.innerHTML = branches.length > 0
-          ? branches.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('')
-          : `<option value="ไม่ระบุสาขา">ไม่ระบุสาขา</option>`;
+        branchSelect.innerHTML = validBranches.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
       }
 
       // เคสใหม่ห้ามเติมเวลาอัตโนมัติแทนข้อมูลจริง — ให้ผู้จัดการกรอกเวลาเหตุการณ์จริงเท่านั้น!
@@ -11665,14 +11805,14 @@
       setVal('problemIdentifiedAtInput', '');
       setVal('problemActionStartedAtInput', '');
       setVal('problemReportedToExecAtInput', '');
-      setVal('problemSubjectInput', '');
+      setVal('problemCategorySelect', 'คนไข้');
+      onProblemCategoryChange('add');
       setVal('problemDetailInput', '');
       setVal('problemSolutionInput', '');
       setVal('problemResponsibleInput', `ผจก. ${mgr}`);
       setVal('problemUrgencySelect', 'High');
       setVal('problemStatusSelect', 'In Progress');
-      setVal('problemNeedsGmSelect', '-');
-      setVal('problemCategorySelect', 'ทั่วไป');
+      setVal('problemNeedsGmSelect', 'จัดการเองได้');
       setVal('problemFollowUpPlanInput', '');
       setVal('problemFollowUpDateInput', '');
       setVal('problemCloseEvidenceInput', '');
@@ -11699,8 +11839,8 @@
       const identifiedAtRaw = document.getElementById('problemIdentifiedAtInput')?.value || '';
       const identifiedAt = identifiedAtRaw ? identifiedAtRaw.replace('T', ' ') : '';
       const urgency = document.getElementById('problemUrgencySelect')?.value || 'High';
-      const needsGmHelp = document.getElementById('problemNeedsGmSelect')?.value || '-';
-      const category = document.getElementById('problemCategorySelect')?.value || 'ทั่วไป';
+      const needsGmHelp = document.getElementById('problemNeedsGmSelect')?.value || 'จัดการเองได้';
+      const category = document.getElementById('problemCategorySelect')?.value || 'คนไข้';
       const subject = document.getElementById('problemSubjectInput')?.value.trim() || '';
       const colH = document.getElementById('problemDetailInput')?.value.trim() || '';
       const actionStartedAtRaw = document.getElementById('problemActionStartedAtInput')?.value || '';
@@ -11717,7 +11857,11 @@
       const submitBtn = document.getElementById('problemSubmitBtn');
 
       if (!subject) {
-        showToast('⚠️ กรุณาระบุหัวข้อ/สรุปปัญหา');
+        showToast('⚠️ กรุณาเลือกหัวเรื่องปัญหา');
+        return;
+      }
+      if (!colH) {
+        showToast('⚠️ กรุณาระบุรายละเอียดปัญหา');
         return;
       }
       if (!identifiedAt) {
@@ -11827,12 +11971,24 @@
       document.getElementById('updateProblemBranchBadge').textContent = `${item.branch} (ผจก.${item.manager})`;
       document.getElementById('updateProblemSubjectText').textContent = item.subject || '';
 
-      setVal('updateProblemBranchInput', item.branch || '');
-      setVal('updateProblemCategorySelect', item.category || 'ทั่วไป');
-      setVal('updateProblemSubjectInput', item.subject || '');
+      // เติม Dropdown สาขาให้ตรงตามแท็บ 'สาขา'!A:A (19 สาขา)
+      const branchSel = document.getElementById('updateProblemBranchInput');
+      if (branchSel) {
+        const mgrBranches = getManagerBranchList(item.manager);
+        const branchList = [...new Set([...mgrBranches, ...OFFICIAL_BRANCH_LIST])];
+        if (item.branch && !branchList.includes(item.branch)) branchList.unshift(item.branch);
+        branchSel.innerHTML = branchList.map(b => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join('');
+        branchSel.value = item.branch || branchList[0];
+      }
+
+      const normCat = normalizeProblemCategoryClient(item.category, item.subject);
+      setVal('updateProblemCategorySelect', normCat);
+      onProblemCategoryChange('update', item.subject || '');
+
       setVal('updateProblemStatusSelect', normalizeProblemStatusClient(item.status));
       setVal('updateProblemUrgencySelect', (item.riskLevel || normalizeProblemRiskClient(item.urgency).riskLevel));
-      setVal('updateProblemNeedsGmSelect', item.needsGmHelp || '-');
+      const normGmHelp = (!item.needsGmHelp || item.needsGmHelp === '-' || item.needsGmHelp === 'ไม่ระบุ') ? 'จัดการเองได้' : item.needsGmHelp;
+      setVal('updateProblemNeedsGmSelect', normGmHelp);
       setVal('updateProblemDetailInput', (item.problemDetail && item.problemDetail !== '-') ? item.problemDetail : '');
       setVal('updateProblemSolutionInput', (item.initialFix && item.initialFix !== '-') ? item.initialFix : '');
       setVal('updateProblemResponsibleInput', item.responsible || `ผจก. ${item.manager}`);
@@ -11874,7 +12030,7 @@
       const newSubject = document.getElementById('updateProblemSubjectInput')?.value.trim() || oldSubject;
       const status = document.getElementById('updateProblemStatusSelect')?.value || 'Open';
       const urgency = document.getElementById('updateProblemUrgencySelect')?.value || 'High';
-      const needsGmHelp = document.getElementById('updateProblemNeedsGmSelect')?.value || '-';
+      const needsGmHelp = document.getElementById('updateProblemNeedsGmSelect')?.value || 'จัดการเองได้';
       const colH = document.getElementById('updateProblemDetailInput')?.value.trim() || '';
       const colI = document.getElementById('updateProblemSolutionInput')?.value.trim() || '';
       const responsible = document.getElementById('updateProblemResponsibleInput')?.value.trim() || '';
@@ -11967,7 +12123,7 @@
             if (newSubject) item.subject = newSubject;
             if (category) item.category = category;
             item.needsGmHelp = needsGmHelp;
-            item.isNeedGm = Boolean(needsGmHelp && needsGmHelp !== '-' && needsGmHelp !== 'ไม่ระบุ');
+            item.isNeedGm = Boolean(needsGmHelp && needsGmHelp !== '-' && needsGmHelp !== 'ไม่ระบุ' && needsGmHelp !== 'จัดการเองได้');
             item.colH = colH;
             item.problemDetail = colH || '-';
             item.hasColHFromApi = Boolean(colH);

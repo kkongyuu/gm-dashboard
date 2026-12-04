@@ -83,9 +83,9 @@ function doGet(e) {
     return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
   }
 
-  // 1.0.4 เช็กเวอร์ชันข้อมูลแบบเบา (Smart Change-Detection Auto-Sync: รีเฟรชเฉพาะเมื่อข้อมูลเปลี่ยนจริง!)
+  // 1.0.4 เช็กเวอร์ชันข้อมูลแบบเบาพิเศษ (Ultra-Low Quota: ปกติอ่านแค่ PropertiesService ~0.05 วิ ไม่แตะ Spreadsheet เลย!)
   if (action === 'checkVersion' || action === 'getDataVersion') {
-    const verInfo = getDashboardDataVersion(params.force === 'true');
+    const verInfo = getDashboardDataVersion(params.scan === '1' || params.force === 'true');
     return ContentService.createTextOutput(JSON.stringify(verInfo)).setMimeType(ContentService.MimeType.JSON);
   }
 
@@ -194,40 +194,44 @@ function bumpDashboardDataVersion() {
     const ver = String(Date.now());
     props.setProperty('GM_DATA_VERSION', ver);
     const cache = CacheService.getScriptCache();
-    cache.remove('gm_dash_version_sig_v1');
+    cache.remove('gm_dash_sheet_sig_v2');
     return ver;
   } catch (e) {
     return String(Date.now());
   }
 }
 
-function getDashboardDataVersion(forceScan) {
+/**
+ * Ultra-Low Quota Version Check:
+ * - includeSheetScan = false (default 95%+ ของคำขอ): อ่านเฉพาะ PropertiesService + CacheService (~0.05 วิ) ไม่เปิด Spreadsheet เลย!
+ * - includeSheetScan = true (ส่งมาไม่เกิน 1 ครั้งทุก 5 นาที): สแกนเฉพาะ 12 ชีท Problem List และแคชร่วมกันทั้งระบบ 300 วินาที (5 นาที)
+ */
+function getDashboardDataVersion(includeSheetScan) {
   try {
     const props = PropertiesService.getScriptProperties();
     const propVer = props.getProperty('GM_DATA_VERSION') || '0';
     const cache = CacheService.getScriptCache();
-    const cacheKey = 'gm_dash_version_sig_v1';
+    const cacheKey = 'gm_dash_sheet_sig_v2';
+    const cachedSig = cache.get(cacheKey);
 
-    if (!forceScan) {
-      const cachedSig = cache.get(cacheKey);
-      if (cachedSig) {
-        return {
-          status: 'success',
-          version: `${propVer}|${cachedSig}`,
-          propVersion: propVer,
-          cached: true
-        };
-      }
+    // โหมดเร็วสุด (ไม่แตะ SpreadsheetApp เลย) หรือยังอยู่ในแคช 5 นาที
+    if (!includeSheetScan || cachedSig) {
+      return {
+        status: 'success',
+        version: cachedSig ? `${propVer}|${cachedSig}` : `${propVer}|fast`,
+        propVersion: propVer,
+        scannedSheet: false
+      };
     }
 
-    // สร้างลายนิ้วมือ (Fingerprint) แบบเร็วมากจากชีท Problem List และ Meeting ทั้ง 12 ชุด เพื่อจับได้ทั้งการแก้จากเว็บและการแก้ตรงใน Google Sheets
+    // โหมดจับการแก้ตรงใน Google Sheets: รันได้สูงสุดไม่เกิน 1 ครั้งทุก 5 นาทีสำหรับผู้ใช้ทุกคนรวมกัน
     const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
     const sheets = ss.getSheets();
     const parts = [];
     for (let i = 0; i < sheets.length; i++) {
       const sh = sheets[i];
       const name = sh.getName();
-      if (name.indexOf('Problem List') !== -1 || name.indexOf('Meeting') !== -1) {
+      if (name.indexOf('Problem List') !== -1) {
         const lr = sh.getLastRow();
         const lc = sh.getLastColumn();
         if (lr >= 2) {
@@ -252,13 +256,13 @@ function getDashboardDataVersion(forceScan) {
     }
 
     const sheetSig = parts.join(',');
-    cache.put(cacheKey, sheetSig, 12); // แคช 12 วินาที (ถูกล้างทันทีเมื่อมีการบันทึกผ่านเว็บ)
+    cache.put(cacheKey, sheetSig, 300); // แคช 300 วินาที (5 นาที) ใช้ร่วมกันทุกคน ประหยัดโควต้า GAS สูงสุด!
 
     return {
       status: 'success',
       version: `${propVer}|${sheetSig}`,
       propVersion: propVer,
-      cached: false
+      scannedSheet: true
     };
   } catch (e) {
     return { status: 'error', message: e.message || String(e), version: 'err' };
@@ -1192,12 +1196,17 @@ function handleManagerAction(action, params) {
       const branch = String(params.branch || '').trim();
       const riskNorm = normalizeProblemRisk(params.riskLevel || params.urgency || 'Low');
       const urgency = riskNorm.riskLevel; // Critical | High | Low
-      const needsGmHelp = String(params.needsGmHelp || '-').trim();
+      const rawGmHelp = String(params.needsGmHelp || '').trim();
+      const needsGmHelp = (!rawGmHelp || rawGmHelp === '-' || rawGmHelp === 'ไม่ระบุ') ? 'จัดการเองได้' : rawGmHelp;
       const status = normalizeProblemStatus(params.status || 'Open');
-      const category = String(params.category || 'ทั่วไป').trim();
+      const rawCat = String(params.category || '').trim();
+      const VALID_CATS = ['คนไข้', 'พนักงาน', 'บัญชี', 'งานระบบ'];
+      const category = VALID_CATS.indexOf(rawCat) !== -1
+        ? rawCat
+        : (rawCat.indexOf('บุคลากร') !== -1 ? 'พนักงาน' : 'งานระบบ');
       const colH = String(params.colH || params.detail || '').trim();
       const rawSubject = String(params.subject || '').trim();
-      const subject = rawSubject || (colH ? (colH.length > 65 ? colH.substring(0, 65) + '...' : colH) : '');
+      const subject = rawSubject || 'งานระบบ';
       const colI = String(params.colI || params.initialAction || params.solution || '').trim();
       const responsible = String(params.responsible || '').trim();
       const identifiedAt = String(params.identifiedAt || '').trim();
@@ -1303,7 +1312,7 @@ function handleManagerAction(action, params) {
         riskLevel: urgency,
         urgencyType: urgency.toLowerCase(),
         needsGmHelp: needsGmHelp,
-        isNeedGm: Boolean(needsGmHelp && needsGmHelp !== '-' && needsGmHelp !== 'ไม่ระบุ'),
+        isNeedGm: Boolean(needsGmHelp && needsGmHelp !== '-' && needsGmHelp !== 'ไม่ระบุ' && needsGmHelp !== 'จัดการเองได้'),
         status: status,
         category: category,
         subject: subject,
@@ -1452,9 +1461,17 @@ function handleManagerAction(action, params) {
 
           if (newBranch !== '') sheet.getRange(matched, 2).setValue(newBranch);
           if (normalizedRisk !== '') sheet.getRange(matched, 3).setValue(normalizedRisk);
-          if (params.needsGmHelp !== undefined && params.needsGmHelp !== '') sheet.getRange(matched, 4).setValue(String(params.needsGmHelp));
+          if (params.needsGmHelp !== undefined && params.needsGmHelp !== '') {
+            const normGm = (String(params.needsGmHelp).trim() === '-' || String(params.needsGmHelp).trim() === 'ไม่ระบุ') ? 'จัดการเองได้' : String(params.needsGmHelp).trim();
+            sheet.getRange(matched, 4).setValue(normGm);
+          }
           if (normalizedStatus !== '') sheet.getRange(matched, 5).setValue(normalizedStatus);
-          if (params.category !== undefined && params.category !== '') sheet.getRange(matched, 6).setValue(String(params.category));
+          if (params.category !== undefined && params.category !== '') {
+            const cTrim = String(params.category).trim();
+            const VALID_CATS = ['คนไข้', 'พนักงาน', 'บัญชี', 'งานระบบ'];
+            const normCat = VALID_CATS.indexOf(cTrim) !== -1 ? cTrim : (cTrim.indexOf('บุคลากร') !== -1 ? 'พนักงาน' : 'งานระบบ');
+            sheet.getRange(matched, 6).setValue(normCat);
+          }
           if (newSubject !== '') sheet.getRange(matched, 7).setValue(newSubject);
           if (params.colH !== undefined) sheet.getRange(matched, 8).setValue(String(params.colH));
           if (params.colI !== undefined) sheet.getRange(matched, 9).setValue(String(params.colI));
@@ -2150,7 +2167,7 @@ function getGmDashboardDataFast(periodInfo) {
           }
 
           let isNeedGm = false;
-          if (needsGmHelp && needsGmHelp !== '-' && needsGmHelp !== 'ไม่ระบุ') {
+          if (needsGmHelp && needsGmHelp !== '-' && needsGmHelp !== 'ไม่ระบุ' && needsGmHelp !== 'จัดการเองได้') {
             isNeedGm = true;
           }
 
