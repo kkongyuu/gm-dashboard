@@ -1044,7 +1044,7 @@
               <span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700" title="Critical วิกฤต" id="cardProbRed">🔴 0</span>
               <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700" title="High สูง" id="cardProbYellow">🟡 0</span>
               <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700" title="Low ต่ำ" id="cardProbGreen">🟢 0</span>
-              <span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700" title="Overdue เลยกำหนด" id="cardProbPurple">⚠️ 0</span>
+              <span class="hidden" id="cardProbPurple">0</span>
             </div>
           </div>
           <p class="text-xs text-slate-500 mt-2">ระดับความเสี่ยงคงค้างรายผู้จัดการ (🔴 วิกฤต • 🟡 สูง • 🟢 ต่ำ)</p>
@@ -4305,7 +4305,7 @@
       const extraMonths = Object.keys(monthCounts).filter(k => k && !defaultMonths.includes(k));
       const monthOrder = [...extraMonths, ...defaultMonths].sort((a, b) => Number(b) - Number(a));
 
-      const buildOptions = (forManagerName = null) => {
+      const buildMeetingOptions = (forManagerName = null) => {
         let mgrCounts = monthCounts;
         let mgrTotal = allCount;
         if (forManagerName && Array.isArray(data.gmReport.managers)) {
@@ -4321,25 +4321,39 @@
         let html = monthOrder.map(mc => {
           const mName = THAI_MONTH_NAMES_BY_CODE[mc] || `เดือน ${mc}`;
           const cnt = mgrCounts[mc] || 0;
-          return `<option value="${mc}">${mName} ${yearTh} (${cnt} ครั้ง)</option>`;
+          return `<option value="${mc}">${mName} ${yearTh} (ประชุม ${cnt} ครั้ง)</option>`;
         }).join('');
-        html += `<option value="ALL">ทุกเดือน (รวม ${mgrTotal} ครั้ง)</option>`;
+        html += `<option value="ALL">ทุกเดือน (ประชุม ${mgrTotal} ครั้ง)</option>`;
         return html;
       };
 
-      const globalOpts = buildOptions(dashboardState.isLockedManagerMode ? dashboardState.currentManager : null);
-      ['globalMonthFilter', 'gmMeetingMonthFilter'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) {
-          el.innerHTML = globalOpts;
-          el.value = dashboardState.selectedMonth || 'ALL';
-        }
-      });
+      // 1) Header Global Month Filter (เป็นกลางสำหรับทุกแท็บ ไม่ปนตัวเลขประชุม 233 กับเคสปัญหา 90)
+      const globalEl = document.getElementById('globalMonthFilter');
+      if (globalEl) {
+        let gHtml = `<option value="ALL">ทุกเดือน (${yearTh})</option>`;
+        gHtml += monthOrder.map(mc => `<option value="${mc}">${THAI_MONTH_NAMES_BY_CODE[mc] || mc} ${yearTh}</option>`).join('');
+        globalEl.innerHTML = gHtml;
+        globalEl.value = dashboardState.selectedMonth || 'ALL';
+      }
 
+      // 2) Meeting Section Month Filter (แสดงจำนวนครั้งการประชุมชัดเจน)
+      const gmMeetEl = document.getElementById('gmMeetingMonthFilter');
+      if (gmMeetEl) {
+        gmMeetEl.innerHTML = buildMeetingOptions(dashboardState.isLockedManagerMode ? dashboardState.currentManager : null);
+        gmMeetEl.value = dashboardState.selectedMonth || 'ALL';
+      }
+
+      // 3) Problem Section Month Filter (แสดงจำนวนเคสปัญหาจริงตรงกับตารางด้านล่าง 100%)
       const probEl = document.getElementById('probFilterMonth');
       if (probEl) {
-        let pHtml = `<option value="ALL">ทุกเดือน (ทั้งหมด)</option>`;
-        pHtml += monthOrder.map(mc => `<option value="${mc}">${THAI_MONTH_NAMES_BY_CODE[mc] || mc} ${yearTh}</option>`).join('');
+        const allProbs = Array.isArray(data.gmReport.problemsList) ? data.gmReport.problemsList : [];
+        const probMonthCounts = {};
+        allProbs.forEach(p => {
+          if (p && p.monthCode) probMonthCounts[p.monthCode] = (probMonthCounts[p.monthCode] || 0) + 1;
+        });
+        const probMonthSet = [...new Set([...monthOrder, ...Object.keys(probMonthCounts)])].filter(Boolean).sort((a, b) => Number(b) - Number(a));
+        let pHtml = `<option value="ALL">ทุกเดือน (${allProbs.length} เคส)</option>`;
+        pHtml += probMonthSet.map(mc => `<option value="${mc}">${THAI_MONTH_NAMES_BY_CODE[mc] || mc} ${yearTh} (${probMonthCounts[mc] || 0} เคส)</option>`).join('');
         probEl.innerHTML = pHtml;
         probEl.value = dashboardState.selectedMonth || 'ALL';
       }
@@ -4579,26 +4593,30 @@
       if (Array.isArray(data.gmReport.problemsList)) {
         const addedProblems = pendingSync.filter(r => r.type === 'addProblem' && r.manager);
         addedProblems.forEach(pa => {
-          const exists = data.gmReport.problemsList.some(p =>
-            p && p.manager === pa.manager && (
-              (pa.caseId && p.caseId && p.caseId === pa.caseId) ||
-              (String(p.subject || '').trim() === String(pa.subject || '').trim() &&
-              (!pa.branch || String(p.branch || '').trim() === String(pa.branch || '').trim()))
-            )
-          );
+          const exists = data.gmReport.problemsList.some(p => {
+            if (!p || p.manager !== pa.manager) return false;
+            if (pa.caseId) {
+              return (p.caseId && String(p.caseId).trim() === String(pa.caseId).trim()) ||
+                (p.code && String(p.code).trim() === String(pa.caseId).trim());
+            }
+            return String(p.subject || '').trim() === String(pa.subject || '').trim() &&
+              (!pa.branch || String(p.branch || '').trim() === String(pa.branch || '').trim()) &&
+              String(p.colH || p.problemDetail || '').trim() === String(pa.colH || '').trim();
+          });
           if (!exists && (pa.subject || pa.colH || pa.colI || pa.caseId)) {
             data.gmReport.problemsList.push({
               code: pa.caseId || pa.code || '',
               caseId: pa.caseId || pa.code || '',
               rowIndex: pa.rowIndex || (data.gmReport.problemsList.length + 2),
               manager: pa.manager,
+              reportDate: pa.reportDate || (pa.identifiedAt ? String(pa.identifiedAt).slice(0, 10) : ''),
               branch: pa.branch || 'สาขาทั่วไป',
               urgency: pa.riskLevel || pa.urgency || 'Low',
               riskLevel: pa.riskLevel || pa.urgency || 'Low',
-              needsGmHelp: pa.needsGmHelp || '-',
-              isNeedGm: Boolean(pa.needsGmHelp && pa.needsGmHelp !== '-' && pa.needsGmHelp !== 'ไม่ระบุ'),
+              needsGmHelp: pa.needsGmHelp || 'จัดการเองได้',
+              isNeedGm: Boolean(pa.needsGmHelp && pa.needsGmHelp !== '-' && pa.needsGmHelp !== 'ไม่ระบุ' && pa.needsGmHelp !== 'จัดการเองได้'),
               status: pa.status || 'Open',
-              category: pa.category || 'ทั่วไป',
+              category: pa.category || 'งานระบบ',
               subject: pa.subject || '(ไม่ได้ระบุหัวข้อ)',
               colH: pa.colH || '',
               colI: pa.colI || '',
@@ -4621,40 +4639,50 @@
 
         const updatedProblems = pendingSync.filter(r => r.type === 'updateProblem' && r.manager);
         updatedProblems.forEach(pu => {
-          data.gmReport.problemsList.forEach(p => {
-            if (!p || p.manager !== pu.manager) return;
-            const matchCaseId = pu.caseId && (p.caseId === pu.caseId || p.code === pu.caseId);
-            const matchSubject = pu.subject && String(p.subject || '').trim() === String(pu.subject || '').trim() &&
-              (!pu.branch || String(p.branch || '').trim() === String(pu.branch || '').trim());
-            const matchRow = pu.rowIndex && String(p.rowIndex || '') === String(pu.rowIndex || '');
-            if (matchCaseId || matchSubject || matchRow) {
-              if (pu.caseId) { p.caseId = pu.caseId; p.code = pu.caseId; }
-              if (pu.newBranch) p.branch = pu.newBranch;
-              if (pu.newSubject) p.subject = pu.newSubject;
-              if (pu.category) p.category = pu.category;
-              if (pu.needsGmHelp !== undefined && pu.needsGmHelp !== '') {
-                p.needsGmHelp = pu.needsGmHelp;
-                p.isNeedGm = pu.needsGmHelp !== '-' && pu.needsGmHelp !== 'ไม่ระบุ';
-              }
-              if (pu.colH !== undefined) { p.colH = pu.colH; p.problemDetail = pu.colH || '-'; }
-              if (pu.colI !== undefined) { p.colI = pu.colI; p.initialFix = pu.colI || '-'; }
-              if (pu.responsible !== undefined) p.responsible = pu.responsible;
-              if (pu.identifiedAt !== undefined) p.identifiedAt = pu.identifiedAt;
-              if (pu.actionStartedAt !== undefined) p.actionStartedAt = pu.actionStartedAt;
-              if (pu.reportedToExecAt !== undefined) p.reportedToExecAt = pu.reportedToExecAt;
-              if (pu.followUpPlan !== undefined) p.followUpPlan = pu.followUpPlan;
-              if (pu.followUpDate !== undefined) p.followUpDate = pu.followUpDate;
-              if (pu.closeEvidence !== undefined) p.closeEvidence = pu.closeEvidence;
-              if (pu.agmAudit !== undefined) p.agmAudit = pu.agmAudit;
-              if (pu.updatedAt) p.updatedAt = pu.updatedAt;
-              if (Array.isArray(pu.timelineLogs) && pu.timelineLogs.length > 0) p.timelineLogs = pu.timelineLogs;
-              if (pu.status) p.status = pu.status;
-              if (pu.riskLevel || pu.urgency) {
-                p.urgency = pu.riskLevel || pu.urgency;
-                p.riskLevel = pu.riskLevel || pu.urgency;
+          const list = data.gmReport.problemsList;
+          let targetIdx = -1;
+          if (pu.caseId) {
+            targetIdx = list.findIndex(p => p && p.manager === pu.manager && (String(p.caseId || '').trim() === String(pu.caseId).trim() || String(p.code || '').trim() === String(pu.caseId).trim()));
+          }
+          if (targetIdx === -1 && pu.rowIndex) {
+            targetIdx = list.findIndex(p => p && p.manager === pu.manager && String(p.rowIndex || '') === String(pu.rowIndex));
+          }
+          if (targetIdx === -1 && pu.subject) {
+            targetIdx = list.findIndex(p => p && p.manager === pu.manager && String(p.subject || '').trim() === String(pu.subject).trim() && (!pu.branch || String(p.branch || '').trim() === String(pu.branch).trim()));
+          }
+          if (targetIdx !== -1) {
+            const p = list[targetIdx];
+            if (pu.caseId) { p.caseId = pu.caseId; p.code = pu.caseId; }
+            if (pu.newBranch) p.branch = pu.newBranch;
+            if (pu.newSubject) p.subject = pu.newSubject;
+            if (pu.category) p.category = pu.category;
+            if (pu.needsGmHelp !== undefined && pu.needsGmHelp !== '') {
+              p.needsGmHelp = pu.needsGmHelp;
+              p.isNeedGm = pu.needsGmHelp !== '-' && pu.needsGmHelp !== 'ไม่ระบุ' && pu.needsGmHelp !== 'จัดการเองได้';
+            }
+            if (pu.colH !== undefined) { p.colH = pu.colH; p.problemDetail = pu.colH || '-'; }
+            if (pu.colI !== undefined) { p.colI = pu.colI; p.initialFix = pu.colI || '-'; }
+            if (pu.responsible !== undefined) p.responsible = pu.responsible;
+            if (pu.identifiedAt !== undefined) {
+              p.identifiedAt = pu.identifiedAt;
+              if (pu.identifiedAt && /^\d{4}-\d{2}-\d{2}/.test(String(pu.identifiedAt))) {
+                p.reportDate = String(pu.identifiedAt).slice(0, 10);
               }
             }
-          });
+            if (pu.actionStartedAt !== undefined) p.actionStartedAt = pu.actionStartedAt;
+            if (pu.reportedToExecAt !== undefined) p.reportedToExecAt = pu.reportedToExecAt;
+            if (pu.followUpPlan !== undefined) p.followUpPlan = pu.followUpPlan;
+            if (pu.followUpDate !== undefined) p.followUpDate = pu.followUpDate;
+            if (pu.closeEvidence !== undefined) p.closeEvidence = pu.closeEvidence;
+            if (pu.agmAudit !== undefined) p.agmAudit = pu.agmAudit;
+            if (pu.updatedAt) p.updatedAt = pu.updatedAt;
+            if (Array.isArray(pu.timelineLogs) && pu.timelineLogs.length > 0) p.timelineLogs = pu.timelineLogs;
+            if (pu.status) p.status = pu.status;
+            if (pu.riskLevel || pu.urgency) {
+              p.urgency = pu.riskLevel || pu.urgency;
+              p.riskLevel = pu.riskLevel || pu.urgency;
+            }
+          }
         });
 
         // กรองเฉพาะแถวว่างออก (เก็บเคส Closed ไว้แสดงยอดตามบรีฟข้อ 6!)
@@ -4767,6 +4795,31 @@
             reportingEvaluatedCount: repEvalCnt,
             reportingOnTimePct: repEvalCnt > 0 ? Math.round((repOnTimeCnt / repEvalCnt) * 100) : null
           };
+        }
+
+        // คำนวณยอด totalProblems รายผู้จัดการ และ problems รายสาขาใหม่ทันที เพื่อให้ทุกหน้าอัปเดตสด 100%
+        if (Array.isArray(data.gmReport.managers)) {
+          data.gmReport.managers.forEach(m => {
+            const mProbs = allP.filter(p => p.manager === m.manager && !p.isClosed);
+            const mRed = mProbs.filter(p => p.riskLevel === 'Critical').length;
+            const mYellow = mProbs.filter(p => p.riskLevel === 'High').length;
+            const mNormal = mProbs.filter(p => p.riskLevel === 'Low').length;
+            const mPurple = mProbs.filter(p => p.isOverdue).length;
+            m.totalProblems = { red: mRed, yellow: mYellow, green: mNormal, normal: mNormal, purple: mPurple, overdue: mPurple, active: mProbs.length };
+            if (Array.isArray(m.branches)) {
+              m.branches.forEach(b => {
+                const bKey = normalizeBranchKey(b.name);
+                const bProbs = mProbs.filter(p => normalizeBranchKey(p.branch) === bKey);
+                b.problems = {
+                  red: bProbs.filter(p => p.riskLevel === 'Critical').length,
+                  yellow: bProbs.filter(p => p.riskLevel === 'High').length,
+                  green: bProbs.filter(p => p.riskLevel === 'Low').length,
+                  normal: bProbs.filter(p => p.riskLevel === 'Low').length,
+                  purple: bProbs.filter(p => p.isOverdue).length
+                };
+              });
+            }
+          });
         }
       }
 
@@ -5464,7 +5517,6 @@
               <span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200" title="Critical วิกฤต">🔴 ${m.totalProblems.red || 0}</span>
               <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200" title="High สูง">🟡 ${m.totalProblems.yellow || 0}</span>
               <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200" title="Low ต่ำ">🟢 ${m.totalProblems.normal || 0}</span>
-              ${(m.totalProblems.purple || 0) > 0 ? `<span class="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200" title="เลยกำหนด">⚠️ ${m.totalProblems.purple}</span>` : ''}
             </div>
           </td>
           <td class="py-3 px-4 text-right">
@@ -6126,7 +6178,7 @@
         tr.innerHTML = `
           <td class="py-3 px-3 font-mono font-bold whitespace-nowrap ${isSelected ? 'text-blue-700' : 'text-slate-900'}">
             <div>${escapeHtml(p.code)}</div>
-            ${p.reportDate ? `<div class="text-xxxs text-slate-400 font-normal">${escapeHtml(p.reportDate)}</div>` : ''}
+            ${(p.reportDate || p.identifiedAt) ? `<div class="text-xxxs text-slate-400 font-normal">${escapeHtml(formatDateTimeDisplayTh(p.reportDate || p.identifiedAt))}</div>` : ''}
           </td>
           <td class="py-3 px-3 whitespace-nowrap">
             <div class="font-bold text-slate-800">${escapeHtml(p.branch)}</div>
@@ -10714,17 +10766,29 @@
       return await getRes.json();
     }
 
-    function clearLocalDashboardCache() {
+    function clearLocalDashboardCache(clearPending = false) {
       try {
         Object.keys(localStorage)
           .filter(k => k.startsWith('gm_dash_cache'))
           .forEach(k => localStorage.removeItem(k));
-        localStorage.removeItem(PENDING_SYNC_STORAGE_KEY);
+        if (clearPending) {
+          localStorage.removeItem(PENDING_SYNC_STORAGE_KEY);
+        }
+      } catch (e) { /* ignore */ }
+    }
+
+    function persistLocalDashboardCache(dataObj) {
+      try {
+        if (!dataObj || !dataObj.gmReport) return;
+        const cacheKey = dashboardState.isLockedManagerMode && dashboardState.currentManager
+          ? `gm_dash_cache_v12_monthly_mgr_${dashboardState.currentManager}`
+          : 'gm_dash_cache_v12_monthly_live';
+        localStorage.setItem(cacheKey, JSON.stringify(dataObj));
       } catch (e) { /* ignore */ }
     }
 
     async function purgeAllCacheAndSync() {
-      clearLocalDashboardCache();
+      clearLocalDashboardCache(true);
       showToast('⏳ กำลังล้างแคชและรายการค้างในระบบ...');
       try {
         const base = dashboardState.apiUrl || DEFAULT_LIVE_API_URL;
@@ -11901,24 +11965,36 @@
           const rec = res.record || {};
           const nowAuto = toDatetimeLocalVal(null).replace('T', ' ');
           const nowShort = `${nowAuto.slice(8,10)}/${nowAuto.slice(5,7)} ${nowAuto.slice(11,16)}`;
+          const newCaseId = rec.caseId || rec.code || `PR-LOCAL-${Date.now()}`;
+          const newReportDate = rec.reportDate || (identifiedAt ? identifiedAt.slice(0, 10) : nowAuto.slice(0, 10));
           savePendingSyncRecord(Object.assign({
             type: 'addProblem',
-            caseId: rec.caseId || rec.code || '',
-            code: rec.caseId || rec.code || '',
+            caseId: newCaseId,
+            code: newCaseId,
             rowIndex: rec.rowIndex || null,
-            submittedAt: rec.submittedAt || `${nowAuto}:00`,
+            reportDate: newReportDate,
+            submittedAt: rec.submittedAt || nowAuto,
             updatedAt: rec.updatedAt || nowAuto,
             timelineLogs: Array.isArray(rec.timelineLogs) && rec.timelineLogs.length > 0 ? rec.timelineLogs : [`[${nowShort}] ส่งรายงาน (${status})`]
           }, payload));
+          dashboardState.selectedProblemCode = newCaseId;
+          // หากตัวกรองเดือนปัจจุบันไม่ตรงกับเดือนของเคสใหม่ ให้สลับเป็นทุกเดือนเพื่อให้เห็นเคสใหม่ทันที
+          const newMonthCode = newReportDate.slice(5, 7);
+          if (dashboardState.selectedMonth && dashboardState.selectedMonth !== 'ALL' && newMonthCode && dashboardState.selectedMonth !== newMonthCode) {
+            dashboardState.selectedMonth = 'ALL';
+          }
           if (dashboardState.data) {
             dashboardState.data = sanitizeDashboardData(dashboardState.data);
+            lastRenderedContentHash = computeDashboardContentHash(dashboardState.data);
+            persistLocalDashboardCache(dashboardState.data);
             renderDashboard();
+            renderProblemDetail(newCaseId);
           }
           showToast(`✅ ${res.message || 'บันทึก Problem Report สำเร็จ!'}`);
           closeProblemInputModal();
-          clearLocalDashboardCache();
           broadcastLocalSyncPing();
-          await fetchDashboardData(true, { silent: true });
+          // ซิงค์ยืนยันกับเซิร์ฟเวอร์เบื้องหลังแบบไม่บล็อกหน้าจอ (pendingSync ปกป้องไม่ให้ข้อมูลเก่าทับ)
+          setTimeout(() => { fetchDashboardData(true, { silent: true }); }, 1500);
         } else {
           showToast(`❌ ${res?.message || 'เกิดข้อผิดพลาดในการแจ้งปัญหา'}`);
         }
@@ -12026,7 +12102,11 @@
       const allProblems = (dashboardState.data && dashboardState.data.gmReport && Array.isArray(dashboardState.data.gmReport.problemsList))
         ? dashboardState.data.gmReport.problemsList
         : [];
-      const item = allProblems.find(p => p.code === code);
+      const item = allProblems.find(p =>
+        (caseId && (p.caseId === caseId || p.code === caseId)) ||
+        (code && p.code === code) ||
+        (rowIndex && p.manager === manager && String(p.rowIndex || '') === String(rowIndex))
+      );
       const oldBranch = document.getElementById('updateProblemOldBranch')?.value || (item ? item.branch : newBranch);
 
       const identifiedRaw = document.getElementById('updateProblemIdentifiedAtInput')?.value || '';
@@ -12121,6 +12201,9 @@
             item.hasColIFromApi = Boolean(colI);
             item.responsible = responsible;
             item.identifiedAt = identifiedAt;
+            if (identifiedAt && /^\d{4}-\d{2}-\d{2}/.test(identifiedAt)) {
+              item.reportDate = identifiedAt.slice(0, 10);
+            }
             item.actionStartedAt = actionStartedAt;
             item.reportedToExecAt = reportedToExecAt;
             item.followUpPlan = followUpPlan;
@@ -12134,6 +12217,8 @@
           }
           if (dashboardState.data) {
             dashboardState.data = sanitizeDashboardData(dashboardState.data);
+            lastRenderedContentHash = computeDashboardContentHash(dashboardState.data);
+            persistLocalDashboardCache(dashboardState.data);
           }
 
           showToast(`✅ ${res.message || 'อัปเดตเคสสำเร็จ!'}`);
@@ -12142,9 +12227,9 @@
           if (dashboardState.selectedProblemCode) {
             renderProblemDetail(dashboardState.selectedProblemCode);
           }
-          clearLocalDashboardCache();
           broadcastLocalSyncPing();
-          await fetchDashboardData(true, { silent: true });
+          // ซิงค์ยืนยันกับเซิร์ฟเวอร์เบื้องหลังแบบไม่บล็อกหน้าจอ
+          setTimeout(() => { fetchDashboardData(true, { silent: true }); }, 1500);
         } else {
           showToast(`❌ ${res?.message || 'เกิดข้อผิดพลาดในการอัปเดตข้อมูล'}`);
         }

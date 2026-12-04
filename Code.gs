@@ -509,9 +509,9 @@ function normalizeProblemStatus(rawVal) {
 
 function formatSheetCellDateTime(val, dateOnly) {
   if (val === undefined || val === null || val === '') return '';
+  const tz = 'Asia/Bangkok';
   if (val instanceof Date && !isNaN(val.getTime())) {
     try {
-      const tz = 'Asia/Bangkok';
       if (dateOnly) {
         return Utilities.formatDate(val, tz, 'yyyy-MM-dd');
       }
@@ -525,7 +525,40 @@ function formatSheetCellDateTime(val, dateOnly) {
       return String(val);
     }
   }
-  return String(val).trim();
+  const s = String(val).trim();
+  if (!s || s === '-' || s.indexOf('ไม่ต้องรายงาน') !== -1 || s.indexOf('ยังไม่ได้แจ้ง') !== -1) {
+    return s;
+  }
+  // บังคับมาตรฐานเดียวกันทั้งระบบ: YYYY-MM-DD (date-only) หรือ YYYY-MM-DD HH:mm (มีเวลาจริง)
+  const isoDt = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]+(\d{1,2})[:.](\d{2})(?::\d{2})?)?$/);
+  if (isoDt) {
+    let y = parseInt(isoDt[1], 10);
+    if (y > 2400) y -= 543;
+    const base = String(y).padStart(4, '0') + '-' + String(parseInt(isoDt[2], 10)).padStart(2, '0') + '-' + String(parseInt(isoDt[3], 10)).padStart(2, '0');
+    if (!dateOnly && isoDt[4] !== undefined && isoDt[5] !== undefined) {
+      return base + ' ' + String(parseInt(isoDt[4], 10)).padStart(2, '0') + ':' + String(parseInt(isoDt[5], 10)).padStart(2, '0');
+    }
+    return base;
+  }
+  const slashDt = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s*(?:เวลา)?\s*(\d{1,2})[:.](\d{2})(?::\d{2})?)?/);
+  if (slashDt) {
+    const p1 = parseInt(slashDt[1], 10);
+    const p2 = parseInt(slashDt[2], 10);
+    let y = parseInt(slashDt[3], 10);
+    let d = p1, m = p2;
+    if (p2 > 12) { m = p1; d = p2; }
+    else if (p1 > 12) { d = p1; m = p2; }
+    if (y < 100) y = y >= 50 ? (1957 + y) : (2000 + y);
+    else if (y > 2400) y -= 543;
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      const base = String(y).padStart(4, '0') + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+      if (!dateOnly && slashDt[4] !== undefined && slashDt[5] !== undefined) {
+        return base + ' ' + String(parseInt(slashDt[4], 10)).padStart(2, '0') + ':' + String(parseInt(slashDt[5], 10)).padStart(2, '0');
+      }
+      return base;
+    }
+  }
+  return s;
 }
 
 function parseProblemDateOnly(rawVal) {
@@ -1215,11 +1248,11 @@ function handleManagerAction(action, params) {
       const subject = rawSubject || 'งานระบบ';
       const colI = String(params.colI || params.initialAction || params.solution || '').trim();
       const responsible = String(params.responsible || '').trim();
-      const identifiedAt = String(params.identifiedAt || '').trim();
-      const actionStartedAt = String(params.actionStartedAt || '').trim();
-      const reportedToExecAt = String(params.reportedToExecAt || '').trim();
+      const identifiedAt = formatSheetCellDateTime(params.identifiedAt, false);
+      const actionStartedAt = formatSheetCellDateTime(params.actionStartedAt, false);
+      const reportedToExecAt = formatSheetCellDateTime(params.reportedToExecAt, false);
       const followUpPlan = String(params.followUpPlan || '').trim();
-      const followUpDate = String(params.followUpDate || '').trim();
+      const followUpDate = formatSheetCellDateTime(params.followUpDate, true);
       const closeEvidence = String(params.closeEvidence || '').trim();
       const agmAudit = String(params.agmAudit || '').trim();
 
@@ -1241,11 +1274,12 @@ function handleManagerAction(action, params) {
 
       const now = new Date();
       const tz = 'Asia/Bangkok';
-      const reportDateTh = `${now.getDate()}/${now.getMonth() + 1}/${now.getFullYear() + 543}`;
-      const submittedAt = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm:ss');
+      // มาตรฐานวันที่เดียวกันทั้งระบบ: YYYY-MM-DD (วันที่) และ YYYY-MM-DD HH:mm (วันเวลา)
+      const reportDateIso = formatSheetCellDateTime(identifiedAt, true) || Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+      const submittedAt = Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm');
       const shortStamp = Utilities.formatDate(now, tz, 'dd/MM HH:mm');
       const initLogs = [`[${shortStamp}] ส่งรายงาน (${status})`];
-      const updatedInfo = formatColSValue(Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'), agmAudit, initLogs);
+      const updatedInfo = formatColSValue(submittedAt, agmAudit, initLogs);
 
       const targetRow = findFirstEmptyProblemRow(pSheet);
       const caseId = String(params.caseId || '').trim() || generatePermanentCaseId(pSheet, manager);
@@ -1258,7 +1292,7 @@ function handleManagerAction(action, params) {
       } catch (hdrErr) {}
 
       const rowValues = [[
-        reportDateTh,
+        reportDateIso,
         branch,
         urgency,
         needsGmHelp,
@@ -1279,6 +1313,10 @@ function handleManagerAction(action, params) {
         updatedInfo
       ]];
       pSheet.getRange(targetRow, 1, 1, 19).setValues(rowValues);
+      try {
+        pSheet.getRange(targetRow, 1).setNumberFormat('yyyy-mm-dd');
+        if (followUpDate) pSheet.getRange(targetRow, 16).setNumberFormat('yyyy-mm-dd');
+      } catch (fmtErr) {}
       SpreadsheetApp.flush();
 
       // ซิงค์คู่ขนานไปยังไฟล์หลัก (หากชีทหลักไม่ได้ใช้ IMPORTRANGE)
@@ -1312,7 +1350,7 @@ function handleManagerAction(action, params) {
         caseId: caseId,
         rowIndex: targetRow,
         manager: manager,
-        reportDate: reportDateTh,
+        reportDate: reportDateIso,
         branch: branch,
         urgency: urgency,
         riskLevel: urgency,
@@ -1482,17 +1520,22 @@ function handleManagerAction(action, params) {
           if (params.colH !== undefined) sheet.getRange(matched, 8).setValue(String(params.colH));
           if (params.colI !== undefined) sheet.getRange(matched, 9).setValue(String(params.colI));
           if (params.responsible !== undefined) sheet.getRange(matched, 10).setValue(String(params.responsible).trim());
-          if (params.identifiedAt !== undefined) sheet.getRange(matched, 12).setValue(String(params.identifiedAt).trim());
-          if (params.actionStartedAt !== undefined) sheet.getRange(matched, 13).setValue(String(params.actionStartedAt).trim());
-          if (params.reportedToExecAt !== undefined) sheet.getRange(matched, 14).setValue(String(params.reportedToExecAt).trim());
+          if (params.identifiedAt !== undefined) {
+            const normIdAt = formatSheetCellDateTime(params.identifiedAt, false);
+            sheet.getRange(matched, 12).setValue(normIdAt);
+            const normReportIso = formatSheetCellDateTime(normIdAt, true);
+            if (normReportIso) sheet.getRange(matched, 1).setValue(normReportIso);
+          }
+          if (params.actionStartedAt !== undefined) sheet.getRange(matched, 13).setValue(formatSheetCellDateTime(params.actionStartedAt, false));
+          if (params.reportedToExecAt !== undefined) sheet.getRange(matched, 14).setValue(formatSheetCellDateTime(params.reportedToExecAt, false));
           if (params.followUpPlan !== undefined) sheet.getRange(matched, 15).setValue(String(params.followUpPlan).trim());
-          if (params.followUpDate !== undefined) sheet.getRange(matched, 16).setValue(String(params.followUpDate).trim());
+          if (params.followUpDate !== undefined) sheet.getRange(matched, 16).setValue(formatSheetCellDateTime(params.followUpDate, true));
           if (params.closeEvidence !== undefined) sheet.getRange(matched, 17).setValue(String(params.closeEvidence).trim());
 
-          // เก็บ submittedAt เดิมไว้ (ถ้าว่างให้เติมอัตโนมัติ)
+          // เก็บ submittedAt เดิมไว้ (ถ้าว่างให้เติมอัตโนมัติในรูปแบบมาตรฐาน YYYY-MM-DD HH:mm)
           const existingSubmitted = existingRow.length > 17 ? String(existingRow[17] || '').trim() : '';
           if (!existingSubmitted) {
-            sheet.getRange(matched, 18).setValue(Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm:ss'));
+            sheet.getRange(matched, 18).setValue(Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'));
           }
 
           // อัปเดต Col S (updatedAt + AGM Audit + Auto Timeline Log)
@@ -1968,7 +2011,7 @@ function getGmDashboardDataFast(periodInfo) {
         const pData = pSheet.getDataRange().getValues();
         for (let r = 1; r < pData.length; r++) {
           const row = pData[r];
-          const reportDate = formatSheetCellDateTime(row[0], false);
+          const reportDate = formatSheetCellDateTime(row[0], true);
           const branch = String(row[1] || '').trim();
           const urgency = String(row[2] || '').trim();
           const needsGmHelp = String(row[3] || '').trim();
@@ -2019,10 +2062,14 @@ function getGmDashboardDataFast(periodInfo) {
       // ผสานรายการแจ้งปัญหาใหม่จาก Pending Sync (กรณี IMPORTRANGE ยังซิงค์ไม่เสร็จ)
       const pendingAddedProbs = pendingSyncList.filter(a => a && a.type === 'addProblem' && a.manager === managerName);
       pendingAddedProbs.forEach(pa => {
-        const exists = rawProblemsRows.some(r =>
-          (pa.caseId && r.caseId && r.caseId === pa.caseId) ||
-          (r.subject === pa.subject && (!pa.branch || r.branch === pa.branch))
-        );
+        const exists = rawProblemsRows.some(r => {
+          if (pa.caseId) {
+            return r.caseId && String(r.caseId).trim() === String(pa.caseId).trim();
+          }
+          return r.subject === pa.subject &&
+            (!pa.branch || r.branch === pa.branch) &&
+            String(r.colH || '').trim() === String(pa.colH || '').trim();
+        });
         if (!exists && (pa.subject || pa.colH || pa.colI || pa.caseId)) {
           rawProblemsRows.push({
             rowIndex: pa.rowIndex || (rawProblemsRows.length + 2),
@@ -2044,44 +2091,49 @@ function getGmDashboardDataFast(periodInfo) {
             followUpDate: pa.followUpDate || '',
             closeEvidence: pa.closeEvidence || '',
             submittedAt: pa.submittedAt || '',
-            colSRaw: formatColSValue(pa.updatedAt || '', pa.agmAudit || '')
+            colSRaw: formatColSValue(pa.updatedAt || '', pa.agmAudit || '', Array.isArray(pa.timelineLogs) ? pa.timelineLogs : [])
           });
         }
       });
 
-      // ผสานการแก้ไขปัญหา (ทุกฟิลด์) ล่าสุดจาก Pending Sync
+      // ผสานการแก้ไขปัญหา (ทุกฟิลด์) ล่าสุดจาก Pending Sync (จับคู่ด้วย Case ID ก่อนเพื่อไม่ให้ทับเคสหัวข้อเดียวกัน)
       const pendingUpdates = pendingSyncList.filter(a => a && a.type === 'updateProblem' && a.manager === managerName);
       pendingUpdates.forEach(pu => {
-        for (let i = 0; i < rawProblemsRows.length; i++) {
-          const item = rawProblemsRows[i];
-          const matchByCaseId = pu.caseId && item.caseId && item.caseId === pu.caseId;
-          const matchBySubject = pu.subject && item.subject === pu.subject && (!pu.branch || item.branch === pu.branch);
-          const matchByRow = pu.rowIndex && item.rowIndex === pu.rowIndex && (!pu.subject || item.subject === pu.subject);
-          if (matchByCaseId || matchBySubject || matchByRow) {
-            if (pu.caseId) item.caseId = String(pu.caseId).trim();
-            if (pu.newBranch) item.branch = String(pu.newBranch).trim();
-            if (pu.newSubject) item.subject = String(pu.newSubject).trim();
-            if (pu.needsGmHelp !== undefined && pu.needsGmHelp !== '') item.needsGmHelp = String(pu.needsGmHelp).trim();
-            if (pu.category !== undefined && pu.category !== '') item.category = String(pu.category).trim();
-            if (pu.colH !== undefined) item.colH = String(pu.colH).trim();
-            if (pu.colI !== undefined) item.colI = String(pu.colI).trim();
-            if (pu.responsible !== undefined) item.responsible = String(pu.responsible).trim();
-            if (pu.identifiedAt !== undefined) item.identifiedAt = String(pu.identifiedAt).trim();
-            if (pu.actionStartedAt !== undefined) item.actionStartedAt = String(pu.actionStartedAt).trim();
-            if (pu.reportedToExecAt !== undefined) item.reportedToExecAt = String(pu.reportedToExecAt).trim();
-            if (pu.followUpPlan !== undefined) item.followUpPlan = String(pu.followUpPlan).trim();
-            if (pu.followUpDate !== undefined) item.followUpDate = String(pu.followUpDate).trim();
-            if (pu.closeEvidence !== undefined) item.closeEvidence = String(pu.closeEvidence).trim();
-            if (pu.status) item.status = String(pu.status).trim();
-            if (pu.riskLevel || pu.urgency) item.urgency = String(pu.riskLevel || pu.urgency).trim();
-            if (pu.updatedAt || pu.agmAudit !== undefined || Array.isArray(pu.timelineLogs)) {
-              const curS = parseAgmAuditFromColS(item.colSRaw);
-              item.colSRaw = formatColSValue(
-                pu.updatedAt || curS.updatedAt,
-                pu.agmAudit !== undefined ? pu.agmAudit : curS.agmAudit,
-                Array.isArray(pu.timelineLogs) && pu.timelineLogs.length > 0 ? pu.timelineLogs : curS.timelineLogs
-              );
-            }
+        let targetIdx = -1;
+        if (pu.caseId) {
+          targetIdx = rawProblemsRows.findIndex(r => r.caseId && String(r.caseId).trim() === String(pu.caseId).trim());
+        }
+        if (targetIdx === -1 && pu.rowIndex) {
+          targetIdx = rawProblemsRows.findIndex(r => String(r.rowIndex || '') === String(pu.rowIndex));
+        }
+        if (targetIdx === -1 && pu.subject) {
+          targetIdx = rawProblemsRows.findIndex(r => r.subject === pu.subject && (!pu.branch || r.branch === pu.branch));
+        }
+        if (targetIdx !== -1) {
+          const item = rawProblemsRows[targetIdx];
+          if (pu.caseId) item.caseId = String(pu.caseId).trim();
+          if (pu.newBranch) item.branch = String(pu.newBranch).trim();
+          if (pu.newSubject) item.subject = String(pu.newSubject).trim();
+          if (pu.needsGmHelp !== undefined && pu.needsGmHelp !== '') item.needsGmHelp = String(pu.needsGmHelp).trim();
+          if (pu.category !== undefined && pu.category !== '') item.category = String(pu.category).trim();
+          if (pu.colH !== undefined) item.colH = String(pu.colH).trim();
+          if (pu.colI !== undefined) item.colI = String(pu.colI).trim();
+          if (pu.responsible !== undefined) item.responsible = String(pu.responsible).trim();
+          if (pu.identifiedAt !== undefined) item.identifiedAt = String(pu.identifiedAt).trim();
+          if (pu.actionStartedAt !== undefined) item.actionStartedAt = String(pu.actionStartedAt).trim();
+          if (pu.reportedToExecAt !== undefined) item.reportedToExecAt = String(pu.reportedToExecAt).trim();
+          if (pu.followUpPlan !== undefined) item.followUpPlan = String(pu.followUpPlan).trim();
+          if (pu.followUpDate !== undefined) item.followUpDate = String(pu.followUpDate).trim();
+          if (pu.closeEvidence !== undefined) item.closeEvidence = String(pu.closeEvidence).trim();
+          if (pu.status) item.status = String(pu.status).trim();
+          if (pu.riskLevel || pu.urgency) item.urgency = String(pu.riskLevel || pu.urgency).trim();
+          if (pu.updatedAt || pu.agmAudit !== undefined || Array.isArray(pu.timelineLogs)) {
+            const curS = parseAgmAuditFromColS(item.colSRaw);
+            item.colSRaw = formatColSValue(
+              pu.updatedAt || curS.updatedAt,
+              pu.agmAudit !== undefined ? pu.agmAudit : curS.agmAudit,
+              Array.isArray(pu.timelineLogs) && pu.timelineLogs.length > 0 ? pu.timelineLogs : curS.timelineLogs
+            );
           }
         }
       });
